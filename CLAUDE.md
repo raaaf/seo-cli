@@ -20,7 +20,7 @@ node bin/seo.js live-check <targets...>  # wait until pages are live (watch.chec
 node bin/seo.js submit-sitemap    # (re)submit <base_url>/sitemap.xml to GSC
 node bin/seo.js indexnow          # push all sitemap URLs to IndexNow (Bing, Yandex, Seznam, Naver)
 node bin/seo.js index-status      # live Google index coverage per sitemap URL, diffed against last week
-node bin/seo.js watch        # daily guard, no LLM: index status + traffic vs seo/alerts.json (--commit pushes alerts + index snapshot + index history only if changed, --report <path>, --dry-run)
+node bin/seo.js watch        # daily guard, no LLM: index status + traffic vs seo/alerts.json (measures up to 6 due readings and fills the page history; --commit pushes alerts + index snapshot + index history + change ledger + page history only if changed, --report <path>, --dry-run)
 node bin/seo.js index-history --backfill [--commit]  # rebuild past seo/index-history.jsonl rows from git (full local clone only)
 node bin/seo.js conversational    # group GSC queries into AI-Mode artefacts, tracker probes and real questions
 ```
@@ -73,7 +73,8 @@ Short pointers; the full wording lives in the nested file named after each rule.
 | `seo/signals/bing.json` | Bing query cache (7 days, `queries:<site>`), only with `bing.enabled` | state commit to main |
 | `seo/signals/rybbit.json` | Rybbit raw answer cache (7 days, `<site>:<endDate>:<kind>:<startDate>`), only with `rybbit.enabled` | state commit to main |
 | `seo/signals/serp.json` | SERP signal cache (30 days) with AI Overview and other SERP features per keyword | state commit to main |
-| `seo/alerts.json` | Watcher state: open alerts (with `diagnosis`, `resubmitted_at`, `assessment` on index alerts), `known_indexed`, traffic hysteresis, `deploy_pending` (only with `watch.check_deploy`), failure counter, `last_resubmit` | state commit to main |
+| `seo/page-history.jsonl` | Weekly clicks, impressions and position per landing page plus a `_site` row (`src/lib/page-history.js`), up to 4 missing weeks per `seo watch` run out of the last 70; the dashboard's 28-day line and page movers read it | state commit to main |
+| `seo/alerts.json` | Watcher state: open alerts (with `diagnosis`, `resubmitted_at`, `assessment` on index alerts; health alerts `run_stale` and `measurement_stale`), `known_indexed`, traffic hysteresis, `deploy_pending` (only with `watch.check_deploy`), failure counter, `last_resubmit` | state commit to main |
 | `seo/last-run.json` / `seo/runs.jsonl` | Last run report and the last 52 run summaries (`seo run`, `seo improve`) | state commit to main |
 
 ## .env loading order
