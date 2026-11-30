@@ -6,14 +6,13 @@ import { format } from '../lib/date.js';
 import { parseOverlayKey } from '../lib/improvements.js';
 import { rybbitActive, landingSlugs, getRybbitStats, readingStats } from '../lib/signals/rybbit.js';
 import {
-  addDays, windowsFor, isDue, normalizeUrl, urlToSlug, aggregatePages, sumMetrics, selectControls,
-  verdictFor, isOverlap, isRevertCandidate, MIN_CONTROLS,
+  addDays, windowsFor, isDue, normalizeUrl, urlToSlug, aggregatePages, sumMetrics, buildControls,
+  verdictFor, NONE, isOverlap, isRevertCandidate,
 } from '../lib/measure.js';
 
 const READINGS = ['d28', 'd56'];
 // Readings older than this are not completed with Rybbit values afterwards.
 const BACKFILL_DAYS = 90;
-const NONE = { clicks: 0, impressions: 0, ctr: 0, position: 0 };
 
 /**
  * Computes every due, still empty reading of the change ledger and saves it.
@@ -89,23 +88,15 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
     const touched = new Set(changes.entries
       .filter(e => e.merged_at >= windows.baseline.startDate && e.merged_at <= windows.d56.endDate)
       .flatMap(e => e.urls.map(normalizeUrl)));
-    // Overlays are compared with overlays, landing pages with landing pages.
-    const isOverlay = parseOverlayKey(entry.slug) !== null;
-    const candidates = [...baselinePages]
-      .filter(([url, page]) => page.locale === def && !touched.has(url) && Boolean(page.overlay) === isOverlay)
-      .map(([url, page]) => ({ key: url, impressions: page.impressions }));
-    let picked = selectControls(entry.baseline.impressions, candidates);
     // Fewer than 12 landing controls: the other URLs of the site join them (blog, home, tools), a looser
     // comparison that is marked on the reading and never leads to a revert.
-    let fromSite = false;
-    if (!isOverlay && picked.length < MIN_CONTROLS) {
-      const site = [...baselineOthers].filter(([url]) => !touched.has(url)).map(([url, page]) => ({ key: url, impressions: page.impressions }));
-      const combined = selectControls(entry.baseline.impressions, [...candidates, ...site]);
-      if (combined.some(c => baselineOthers.has(c.key))) { picked = combined; fromSite = true; }
-    }
-    const beforeAll = new Map([...baselinePages, ...baselineOthers]);
-    const afterAll = new Map([...afterPages, ...afterOthers]);
-    const controls = picked.map(c => ({ before: beforeAll.get(c.key), after: afterAll.get(c.key) ?? NONE }));
+    const { controls, fromSite } = buildControls({
+      baselineImpressions: entry.baseline.impressions,
+      isOverlay: parseOverlayKey(entry.slug) !== null,
+      locale: def,
+      touched,
+      baselinePages, baselineOthers, afterPages, afterOthers,
+    });
     const verdict = verdictFor({ target: { before: entry.baseline, after }, controls, siteControls: fromSite });
 
     return { ...reading, ...after, ...verdict, ...(fromSite ? { controls_source: 'site' } : {}) };

@@ -5,6 +5,7 @@ import { overlayKey, parseOverlayKey } from './improvements.js';
 // No I/O, GSC access lives in steps/measure.js.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+export const NONE = { clicks: 0, impressions: 0, ctr: 0, position: 0 };
 
 // GSC data lags by about three days, a window is only complete after that.
 const GSC_LAG_DAYS = 3;
@@ -154,6 +155,29 @@ export function selectControls(targetImpressions, candidates) {
   const similar = candidates.filter(c => c.impressions >= targetImpressions / 2 && c.impressions <= targetImpressions * 2);
   if (similar.length >= MIN_CONTROLS) return similar;
   return candidates.filter(c => c.impressions >= MIN_CONTROL_IMPRESSIONS);
+}
+
+/**
+ * Control pairs of a rewrite, from the baseline and after pages of one reading window. `pages` and
+ * `others` are Maps url -> metrics (`others` = every URL that is no landing page), `pages` entries also
+ * carry `locale` and `overlay`. Pages touched near the target are no control, overlays are compared
+ * with overlays. With fewer than 12 landing controls the other URLs of the site join them (`fromSite`).
+ */
+export function buildControls({ baselineImpressions, isOverlay, locale, touched, baselinePages, baselineOthers, afterPages, afterOthers }) {
+  const candidates = [...baselinePages]
+    .filter(([url, page]) => page.locale === locale && !touched.has(url) && Boolean(page.overlay) === isOverlay)
+    .map(([url, page]) => ({ key: url, impressions: page.impressions }));
+  let picked = selectControls(baselineImpressions, candidates);
+  let fromSite = false;
+  if (!isOverlay && picked.length < MIN_CONTROLS) {
+    const site = [...baselineOthers].filter(([url]) => !touched.has(url)).map(([url, page]) => ({ key: url, impressions: page.impressions }));
+    const combined = selectControls(baselineImpressions, [...candidates, ...site]);
+    if (combined.some(c => baselineOthers.has(c.key))) { picked = combined; fromSite = true; }
+  }
+  const beforeAll = new Map([...baselinePages, ...baselineOthers]);
+  const afterAll = new Map([...afterPages, ...afterOthers]);
+  const controls = picked.map(c => ({ before: beforeAll.get(c.key), after: afterAll.get(c.key) ?? NONE }));
+  return { controls, fromSite };
 }
 
 /**
