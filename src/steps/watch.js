@@ -14,7 +14,10 @@ import { appendHistory, summarize } from '../lib/index-history.js';
 import { checkIndexStatus } from './index-check.js';
 import { diagnoseAlerts, submitFixes } from './diagnose.js';
 import { siteUrl, knowsSite, getUserSites, getCrawlIssues, getUrlInfo, isCrawled, normalizeUrl } from '../lib/bing.js';
-import { loadAlerts, saveAlerts, trafficWindows, trafficChange, evaluateWatch } from '../lib/watch.js';
+import { loadAlerts, saveAlerts, trafficWindows, trafficChange, evaluateWatch, evaluateHealth, overdueReadings } from '../lib/watch.js';
+import { loadChanges } from '../lib/changes.js';
+import { RUNS_LOG_FILE } from '../lib/runlog.js';
+import { measure } from './measure.js';
 import { AI_BOTS, BROWSER_UA, botUserAgent, robotsRules, robotsAccess, liveVerdict, liveSummary } from '../lib/ai-crawlers.js';
 import { pageCheck } from '../lib/structured-data.js';
 import { SITEMAP_CODES, urlKey } from '../lib/onpage.js';
@@ -377,6 +380,24 @@ function resetResubmitOnTechnical(alerts, causeBefore) {
   }
 }
 
+// The daily measurement is bounded: a few readings, two minutes; the rest waits for the next day.
+const MEASURE_MAX_READINGS = 6;
+const MEASURE_DEADLINE_MS = 120_000;
+
+// Date of the newest `mode: run` line of the run log, null without a file or such a line. Unreadable lines are skipped.
+function lastRunDate(cwd) {
+  const path = join(cwd, RUNS_LOG_FILE);
+  if (!existsSync(path)) return null;
+  const dates = [];
+  for (const line of readFileSync(path, 'utf8').split('\n').filter(Boolean)) {
+    try {
+      const run = JSON.parse(line);
+      if (run.mode === 'run' && run.date) dates.push(run.date);
+    } catch { /* a damaged line is not a run */ }
+  }
+  return dates.sort().at(-1) ?? null;
+}
+
 /**
  * The daily watcher, no LLM: index status plus landing page traffic against
  * `seo/alerts.json`. A failing check (GSC or auth error) is no alert on its own,
@@ -385,7 +406,7 @@ function resetResubmitOnTechnical(alerts, causeBefore) {
  * report: `status` is `failed`, `alert` (something opened), `resolved` (only
  * resolutions) or `watch_ok`.
  */
-export async function watch({ config, cwd = process.cwd(), dryRun = false, today = format(new Date()), diagnose = diagnoseAlerts, submit = submitFixes, fetchPage = fetchLive, listPRs = listRecentlyMergedSeoPRs, now = Date.now(), bingApi = { getUserSites, getCrawlIssues, getUrlInfo, isCrawled }, fetchBot = fetchAsBot, crawlDeadlineMs = CRAWL_DEADLINE_MS }) {
+export async function watch({ config, cwd = process.cwd(), dryRun = false, today = format(new Date()), diagnose = diagnoseAlerts, submit = submitFixes, fetchPage = fetchLive, listPRs = listRecentlyMergedSeoPRs, now = Date.now(), bingApi = { getUserSites, getCrawlIssues, getUrlInfo, isCrawled }, fetchBot = fetchAsBot, crawlDeadlineMs = CRAWL_DEADLINE_MS, measureFn = measure }) {
   const warnings = [];
   const state = loadAlerts(cwd, warnings);
 
@@ -436,6 +457,17 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
   // Saved before the slow part, so a hanging fetch cannot lose the alerts.
   if (!dryRun) saveAlerts(next, cwd);
 
+  // Daily measurement of the readings that fell due: a few, GSC only (Rybbit waits for the weekly run).
+  // Never on a dry run (it would write the ledger) and not after a failed traffic check (GSC is unwell).
+  let measurement = null;
+  if (!dryRun && traffic) {
+    try {
+      measurement = await measureFn({ config, cwd, warnings, today, rybbit: false, maxReadings: MEASURE_MAX_READINGS, deadlineMs: MEASURE_DEADLINE_MS });
+    } catch (e) {
+      warnings.push(`Measurement failed: ${e.message}`);
+    }
+  }
+
   // Diagnosis problems are warnings, never errors: the alerts stand without them.
   const guarded = async (label, fn) => {
     try {
@@ -456,10 +488,23 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
     if (!dryRun) saveAlerts(next, cwd);
   }
 
+  // Health alerts after the measurement, saved also when the index check failed.
+  let health = { state: next, opened: [], resolved: [] };
+  try {
+    const hasImpressions = traffic ? traffic.status === 'ok' : null;
+    const overdue = hasImpressions ? overdueReadings(loadChanges(cwd).entries, today) : [];
+    health = evaluateHealth(next, { paused: Boolean(config.paused), lastRunDate: lastRunDate(cwd), hasImpressions, overdue }, today);
+  } catch (e) {
+    warnings.push(`Health check failed: ${e.message}`);
+  }
+  if (!dryRun) saveAlerts(health.state, cwd);
+  const allOpened = [...opened, ...health.opened];
+  const allResolved = [...resolved, ...health.resolved];
+
   // A failed check is the loudest outcome: the report says so even when alerts opened too.
-  const status = errors.length ? 'failed' : opened.length || updated.length ? 'alert' : resolved.length ? 'resolved' : 'watch_ok';
+  const status = errors.length ? 'failed' : allOpened.length || updated.length ? 'alert' : allResolved.length ? 'resolved' : 'watch_ok';
   return {
-    status, mode: 'watch', prs: [], site: siteInfo(config), alerts: { opened, updated, resolved, resubmitted }, open_alerts: next.open,
-    traffic: traffic && { status: traffic.status, drop: traffic.drop }, ...crawl.report, warnings, errors,
+    status, mode: 'watch', prs: [], site: siteInfo(config), alerts: { opened: allOpened, updated, resolved: allResolved, resubmitted }, open_alerts: health.state.open,
+    traffic: traffic && { status: traffic.status, drop: traffic.drop }, measurement, ...crawl.report, warnings, errors,
   };
 }

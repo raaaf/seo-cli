@@ -19,12 +19,17 @@ const BACKFILL_DAYS = 90;
  * Rewrites get a verdict against matched control pages, new pages their absolute
  * values. Costs GSC queries only. A failing reading is a warning, the run goes on.
  * Returns the `measurement` section of the run report.
+ *
+ * The daily watcher bounds it: `maxReadings` and `deadlineMs` leave the rest for the next day, and
+ * `rybbit: false` skips the Rybbit calls and stores `rybbit: null`, which the weekly run fills in.
  */
-export async function measure({ config, cwd = process.cwd(), dryRun = false, warnings = [], today = format(new Date()) }) {
+export async function measure({ config, cwd = process.cwd(), dryRun = false, warnings = [], today = format(new Date()), rybbit = true, maxReadings = Infinity, deadlineMs = Infinity }) {
   const changes = loadChanges(cwd);
   const def = defaultLocale(config);
   const slugsByLocale = landingSlugs(config, cwd);
-  const rybbitOn = rybbitActive(config, warnings);
+  const rybbitOn = rybbit && rybbitActive(config, warnings);
+  const rybbitDeferred = !rybbit && Boolean(config.rybbit?.enabled);
+  const deadline = Date.now() + deadlineMs;
 
   // Known landing pages with their totals in one window, and in `others` every other URL of the site
   // (the control fallback). A window without a single impression means a wrong property or an
@@ -58,7 +63,8 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
   // Every reading carries its Rybbit values (the GSC verdict never depends on them).
   async function measureEntry(entry, key) {
     const reading = await measureGsc(entry, key);
-    return rybbitOn ? { ...reading, rybbit: await rybbitFor(entry, reading.window) } : reading;
+    if (rybbitOn) return { ...reading, rybbit: await rybbitFor(entry, reading.window) };
+    return rybbitDeferred ? { ...reading, rybbit: null } : reading;
   }
 
   async function measureGsc(entry, key) {
@@ -117,6 +123,7 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
         warnings.push(`Measurement of ${entry.slug} skipped: its URL maps to no landing page`);
         break;
       }
+      if (due >= maxReadings || Date.now() >= deadline) break;
       due++;
       try {
         entry.readings[key] = await measureEntry(entry, key);

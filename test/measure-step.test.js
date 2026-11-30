@@ -474,6 +474,65 @@ describe('control fallback to the other URLs of the site', () => {
   });
 });
 
+describe('measure-step: bounded daily run', () => {
+  const RYBBIT = { enabled: true, url: 'https://t.example.org', site_id: 3, macro_goal: 'Signup', micro_goals: [] };
+  const twoReadings = () => {
+    seed(entry());
+    mockGsc({
+      baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') },
+      d28: { [url('target')]: [3000], ...controlsAt(1000, 'after') },
+      d56: { [url('target')]: [1050], ...controlsAt(1000, 'after') },
+    });
+  };
+
+  it('stops at maxReadings and leaves the rest for the next run', async () => {
+    twoReadings();
+
+    const report = await run({ maxReadings: 1 });
+
+    const { readings } = loadChanges(dir).entries[0];
+    expect(readings.d28).toMatchObject({ verdict: 'positive' });
+    expect(readings.d56).toBeNull();
+    expect(report).toMatchObject({ due: 1, measured: 1 });
+
+    await run({ maxReadings: 1 });
+    expect(loadChanges(dir).entries[0].readings.d56).toMatchObject({ verdict: 'neutral' });
+  });
+
+  it('measures nothing once the deadline has passed', async () => {
+    twoReadings();
+
+    const report = await run({ deadlineMs: 0 });
+
+    expect(loadChanges(dir).entries[0].readings).toEqual({ d28: null, d56: null });
+    expect(report.measured).toBe(0);
+    expect(queryPageTotals).not.toHaveBeenCalled();
+  });
+
+  it('with rybbit false stores null and neither calls Rybbit nor warns about it', async () => {
+    process.env.RYBBIT_API_KEY = 'k';
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    twoReadings();
+
+    await run({ config: { ...CONFIG, rybbit: RYBBIT }, rybbit: false });
+
+    const { readings } = loadChanges(dir).entries[0];
+    expect(readings.d28.rybbit).toBeNull();
+    expect(readings.d56.rybbit).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(warnings).toEqual([]);
+    delete process.env.RYBBIT_API_KEY;
+    vi.unstubAllGlobals();
+  });
+
+  it('adds no rybbit field with rybbit false when the project has no Rybbit', async () => {
+    twoReadings();
+    await run({ rybbit: false });
+    expect(loadChanges(dir).entries[0].readings.d28).not.toHaveProperty('rybbit');
+  });
+});
+
 describe('snippet tests are measured like rewrites', () => {
   it('flags a snippet test as revert candidate after two negative readings', async () => {
     seed(entry({ kind: 'snippet', baseline: { window: W.baseline, clicks: 0, impressions: 1000, ctr: 0, position: 5 }, readings: { d28: { verdict: 'negative', effect: 0.5 }, d56: null } }));

@@ -757,3 +757,72 @@ describe('watch-step: AI crawlers and structured data', () => {
     expect(report.structured_data.recommended).toMatchObject([{ slug: 'page', fields: expect.arrayContaining(['FAQPage']) }]);
   });
 });
+
+describe('watch-step: daily measurement and health alerts', () => {
+  const MERGED = '2026-08-01'; // d28 is due on 2026-09-08, overdue from 2026-09-15
+  const TODAY = '2026-10-20';
+  const ledger = (...slugs) => {
+    mkdirSync(join(dir, 'seo'), { recursive: true });
+    writeFileSync(join(dir, 'seo/changes.json'), JSON.stringify({
+      entries: slugs.map(slug => ({ id: slug, kind: 'new', slug, urls: [url(slug)], pr_url: slug, merged_at: MERGED, baseline: null, readings: { d28: null, d56: null }, revert_candidate: false })),
+    }));
+  };
+  const readings = () => JSON.parse(readFileSync(join(dir, 'seo/changes.json'), 'utf8')).entries[0].readings;
+  const runsLog = (...lines) => {
+    mkdirSync(join(dir, 'seo'), { recursive: true });
+    writeFileSync(join(dir, 'seo/runs.jsonl'), lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+  };
+
+  it('writes the due readings through the real measurement and reports them, with the bounded options', async () => {
+    ledger('page');
+    const { measure } = await import('../src/steps/measure.js');
+    const measureFn = vi.fn((opts) => measure(opts));
+
+    const report = await go(TODAY, { measureFn });
+
+    expect(measureFn).toHaveBeenCalledWith(expect.objectContaining({ rybbit: false, maxReadings: 6, deadlineMs: 120000, today: TODAY }));
+    expect(readings().d28).toMatchObject({ measured_at: TODAY });
+    expect(report.measurement).toMatchObject({ measured: 2 });
+  });
+
+  it('does not measure on a dry run', async () => {
+    const measureFn = vi.fn(async () => ({}));
+    const report = await go(TODAY, { measureFn, dryRun: true });
+    expect(measureFn).not.toHaveBeenCalled();
+    expect(report.measurement).toBeNull();
+  });
+
+  it('does not measure after a failed traffic check', async () => {
+    queryPageTotals.mockRejectedValue(new Error('GSC 500'));
+    const measureFn = vi.fn(async () => ({}));
+    const report = await go(TODAY, { measureFn });
+    expect(measureFn).not.toHaveBeenCalled();
+    expect(report.status).toBe('failed');
+  });
+
+  it('turns a failing measurement into a warning', async () => {
+    const report = await go(TODAY, { measureFn: async () => { throw new Error('boom'); } });
+    expect(report.warnings).toContain('Measurement failed: boom');
+    expect(report.status).toBe('watch_ok');
+  });
+
+  it('opens run_stale from the newest mode run line only, and saves it although the index check failed', async () => {
+    runsLog({ date: '2026-10-01', mode: 'run' }, { date: '2026-10-19', mode: 'improve' });
+    nextIndex.error = new Error('quota');
+
+    const report = await go(TODAY, { measureFn: async () => ({}) });
+
+    expect(report.alerts.opened.map(a => a.id)).toEqual(['run_stale']);
+    expect(alertsFile().open.map(a => a.id)).toEqual(['run_stale']);
+  });
+
+  it('opens measurement_stale for an overdue reading and resolves it once measured', async () => {
+    ledger('page');
+    const first = await go(TODAY, { measureFn: async () => ({}) });
+    expect(first.alerts.opened.map(a => a.id)).toEqual(['measurement_stale']);
+
+    const second = await go('2026-10-21');
+    expect(second.alerts.resolved.map(a => a.id)).toEqual(['measurement_stale']);
+    expect(alertsFile().open).toEqual([]);
+  });
+});

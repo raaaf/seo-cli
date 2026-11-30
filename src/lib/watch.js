@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
-import { addDays } from './measure.js';
+import { addDays, windowsFor, isDue } from './measure.js';
 import { isIndexed } from './index-status.js';
 import { AI_BOTS } from './ai-crawlers.js';
 
@@ -33,6 +33,9 @@ const BING_RESOLVE_FROM = 0.5;
 const BING_BLIND_AFTER_DAYS = 3;
 const BING_ISSUE_URLS_SHOWN = 3;
 const BING_ALERT_IDS = ['bing_blind', 'bing_crawl_issues', 'bing_site_not_crawled'];
+// Health: the weekly run is older than 9 days, or a due reading is still empty 7 days after it fell due.
+const RUN_STALE_DAYS = 9;
+const MEASURE_GRACE_DAYS = 7;
 // AI crawlers and structured data: a live block or a page finding opens on the second run in a row; a robots.txt block at once.
 const CRAWL_OPEN_AFTER_RUNS = 2;
 const SEARCH_BOTS = AI_BOTS.filter(b => b.kind === 'search').map(b => b.token);
@@ -245,6 +248,26 @@ function formatEntry(entry) {
   return JSON.stringify(entry);
 }
 
+// Open and close on `next` (mutated), collecting what opened and what resolved.
+function alertHelpers(next, today) {
+  const opened = [];
+  const resolved = [];
+  const isOpen = (id) => next.open.some(a => a.id === id);
+  const open = (id, kind, detail, extra = {}) => {
+    if (isOpen(id)) return;
+    const alert = { id, kind, since: today, detail, ...extra };
+    next.open.push(alert);
+    opened.push(alert);
+  };
+  const close = (id, reason) => {
+    const alert = next.open.find(a => a.id === id);
+    if (!alert) return;
+    next.open = next.open.filter(a => a !== alert);
+    resolved.push(reason ? { ...alert, reason } : alert);
+  };
+  return { opened, resolved, isOpen, open, close };
+}
+
 /**
  * Applies one watch run to the alert state. `entries` is the current index
  * snapshot, `traffic` the result of `trafficChange`; null for either means that
@@ -268,22 +291,8 @@ function formatEntry(entry) {
  */
 export function evaluateWatch(state, { today, entries, traffic, liveChecks = null, bing = null, aiCrawlers = null, structuredData = null }) {
   const next = { ...emptyAlerts(), ...state, open: [...(state.open ?? [])] };
-  const opened = [];
-  const resolved = [];
+  const { opened, resolved, isOpen, open, close } = alertHelpers(next, today);
   const updated = [];
-  const isOpen = (id) => next.open.some(a => a.id === id);
-  const open = (id, kind, detail, extra = {}) => {
-    if (isOpen(id)) return;
-    const alert = { id, kind, since: today, detail, ...extra };
-    next.open.push(alert);
-    opened.push(alert);
-  };
-  const close = (id, reason) => {
-    const alert = next.open.find(a => a.id === id);
-    if (!alert) return;
-    next.open = next.open.filter(a => a !== alert);
-    resolved.push(reason ? { ...alert, reason } : alert);
-  };
   const alertDetail = (id) => next.open.find(a => a.id === id)?.detail;
   // One aggregated alert per check: opens with its detail, follows a changed detail, closes when it is empty.
   const settle = (id, detail) => {
@@ -385,4 +394,47 @@ export function evaluateWatch(state, { today, entries, traffic, liveChecks = nul
   }
 
   return { state: next, opened, resolved, updated };
+}
+
+/**
+ * Due readings of the change ledger that are still empty `graceDays` after they fell due, as
+ * `"<slug> <d28|d56>"`. Entries that map to no landing page (`unmapped`) are never measured and skipped.
+ */
+export function overdueReadings(entries, today, graceDays = MEASURE_GRACE_DAYS) {
+  const overdue = [];
+  for (const entry of entries) {
+    if (entry.unmapped) continue;
+    const windows = windowsFor(entry.merged_at);
+    for (const key of ['d28', 'd56']) {
+      if (!entry.readings?.[key] && isDue(windows[key], addDays(today, -graceDays))) overdue.push(`${entry.slug} ${key}`);
+    }
+  }
+  return overdue;
+}
+
+/**
+ * The watcher's own health, on top of `evaluateWatch`: `run_stale` (the weekly `seo run` did not run) and
+ * `measurement_stale` (readings are due and stay empty). `health`: `paused`; `lastRunDate` (newest
+ * `mode: run` line of `seo/runs.jsonl`, null without one: no alert); `hasImpressions` (the traffic check saw
+ * landing page impressions, null when it failed: the alert stays as it is); `overdue` from `overdueReadings`.
+ * Returns { state, opened, resolved }.
+ */
+export function evaluateHealth(state, { paused = false, lastRunDate = null, hasImpressions = null, overdue = [] }, today) {
+  const next = { ...state, open: [...(state.open ?? [])] };
+  const { opened, resolved, open, close } = alertHelpers(next, today);
+
+  if (!paused && lastRunDate && addDays(lastRunDate, RUN_STALE_DAYS) < today) {
+    open('run_stale', 'run_stale', `last seo run on ${lastRunDate}, more than ${RUN_STALE_DAYS} days ago`);
+  } else {
+    close('run_stale');
+  }
+
+  if (hasImpressions !== null) {
+    if (hasImpressions && overdue.length) {
+      open('measurement_stale', 'measurement_stale', `${overdue.length} due reading(s) empty for more than ${MEASURE_GRACE_DAYS} days, e.g. ${overdue[0]}`);
+    } else {
+      close('measurement_stale');
+    }
+  }
+  return { state: next, opened, resolved };
 }
