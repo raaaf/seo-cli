@@ -158,3 +158,29 @@ describe('dashboard-summary: index', () => {
     expect((await projectSummary(project(), { now: NOW })).index).toBeNull();
   });
 });
+
+describe('dashboard-summary: traffic from the page history', () => {
+  const project = () => ({ path, dir: 'demo', name: 'Demo', config: { score_cutoff: 7 } });
+  const NOW = new Date('2026-11-30T12:00:00Z');
+  const seedHistory = (rows) => {
+    mkdirSync(join(path, 'seo'), { recursive: true });
+    writeFileSync(join(path, 'seo/page-history.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  };
+  const weeks = ['2026-10-04', '2026-10-11', '2026-10-18', '2026-10-25', '2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22'];
+
+  it('compares the newest 28 days with the 28 before and lists the pages that moved', async () => {
+    seedHistory(weeks.flatMap((week, i) => [
+      { week, page: '_site', clicks: i < 4 ? 10 : 20, impressions: 100, position: 5 },
+      { week, page: 'https://a.de/a', clicks: i < 4 ? 5 : 15, impressions: 50, position: 5 },
+    ]));
+
+    const { traffic } = await projectSummary(project(), { now: NOW });
+
+    expect(traffic.site).toEqual({ current: { clicks: 80, impressions: 400 }, previous: { clicks: 40, impressions: 400 } });
+    expect(traffic.movers).toEqual([{ url: 'https://a.de/a', from: 20, to: 60, delta: 40 }]);
+  });
+
+  it('is null without a page history', async () => {
+    expect((await projectSummary(project(), { now: NOW })).traffic).toBeNull();
+  });
+});

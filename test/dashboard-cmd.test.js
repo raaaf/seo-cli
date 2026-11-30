@@ -59,6 +59,28 @@ describe('dashboard-cmd', () => {
   });
 });
 
+describe('dashboard-cmd: traffic line', () => {
+  it('prints the 28-day change and the page movers of a project with a page history', async () => {
+    discoverProjects.mockReturnValue([{ dir: 'alpha', name: 'Alpha', config: {} }]);
+    projectSummary.mockImplementation(async (p) => ({
+      ...summaryFor(p),
+      traffic: {
+        ends: { from: '2026-10-04', to: '2026-11-22' },
+        site: { current: { clicks: 80, impressions: 400 }, previous: { clicks: 40, impressions: 500 } },
+        movers: [{ url: 'https://a.de/a', from: 20, to: 60, delta: 40 }, { url: 'https://a.de/b', from: 9, to: 1, delta: -8 }],
+      },
+    }));
+
+    await dashboardCommand({});
+
+    const out = logs.join('\n');
+    expect(out).toMatch(/80 clicks \(\+100%\)/);
+    expect(out).toMatch(/400 impr \(-20%\)/);
+    expect(out).toMatch(/\/a 20→60 clicks/);
+    expect(out).toMatch(/\/b 9→1 clicks/);
+  });
+});
+
 describe('dashboard-cmd: index table', () => {
   const idx = (indexed, total, extra = {}) => ({ indexed, total, share: indexed / total, delta28: null, last_crawl: null, crawled_30d: null, open_alerts: 0, impressions28: null, ...extra });
 

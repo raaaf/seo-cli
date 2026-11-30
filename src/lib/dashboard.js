@@ -3,6 +3,7 @@ import { join } from 'path';
 import { loadKeywords, KEYWORD_STATUS } from './keywords.js';
 import { loadIndexStatus, isIndexed } from './index-status.js';
 import { loadHistory } from './index-history.js';
+import { loadPageHistory, trendOf } from './page-history.js';
 import { loadAlerts } from './watch.js';
 
 const NEAR_PAGE1_MIN_POSITION = 8;
@@ -285,5 +286,6 @@ export async function projectSummary(project, { live = false, now = new Date() }
 
   const suggestions = buildSuggestions({ counts, backlog, rank, cutoff });
   const index = indexSummary(project.path, now, live && rank?.live ? rank.impressions : null);
-  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError, index };
+  const traffic = trendOf(loadPageHistory(project.path));
+  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError, index, traffic };
 }

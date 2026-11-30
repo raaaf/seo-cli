@@ -18,6 +18,8 @@ import { loadAlerts, saveAlerts, trafficWindows, trafficChange, evaluateWatch, e
 import { loadChanges } from '../lib/changes.js';
 import { RUNS_LOG_FILE } from '../lib/runlog.js';
 import { measure } from './measure.js';
+import { landingSlugs } from '../lib/signals/rybbit.js';
+import { loadPageHistory, savePageHistory, missingWeeks, weekWindow, weekRows } from '../lib/page-history.js';
 import { AI_BOTS, BROWSER_UA, botUserAgent, robotsRules, robotsAccess, liveVerdict, liveSummary } from '../lib/ai-crawlers.js';
 import { pageCheck } from '../lib/structured-data.js';
 import { SITEMAP_CODES, urlKey } from '../lib/onpage.js';
@@ -384,6 +386,31 @@ function resetResubmitOnTechnical(alerts, causeBefore) {
 const MEASURE_MAX_READINGS = 6;
 const MEASURE_DEADLINE_MS = 120_000;
 
+// A few missing weeks of page history per run, so the first run does not hit GSC 70 times.
+const HISTORY_WEEKS_PER_RUN = 4;
+
+// Fills the missing complete weeks of `seo/page-history.jsonl` (newest first), keeps what the first weeks
+// of a failing run already got, and warns about the rest.
+async function fillPageHistory({ config, cwd, today, warnings }) {
+  const rows = loadPageHistory(cwd, warnings);
+  const weeks = missingWeeks(rows, today, HISTORY_WEEKS_PER_RUN);
+  if (!weeks.length) return;
+  const slugsByLocale = landingSlugs(config, cwd);
+  const isLanding = (url) => {
+    const page = urlToSlug(url, config, slugsByLocale);
+    return page !== null && !page.overlay;
+  };
+  try {
+    for (const week of weeks) {
+      const gsc = await queryPageTotals(config.gsc_property, { ...weekWindow(week), pageFilter: config.base_url || null });
+      rows.push(...weekRows(week, gsc, isLanding));
+    }
+  } catch (e) {
+    warnings.push(`Page history incomplete: ${e.message}`);
+  }
+  savePageHistory(rows, cwd);
+}
+
 // Date of the newest `mode: run` line of the run log, null without a file or such a line. Unreadable lines are skipped.
 function lastRunDate(cwd) {
   const path = join(cwd, RUNS_LOG_FILE);
@@ -465,6 +492,15 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
       measurement = await measureFn({ config, cwd, warnings, today, rybbit: false, maxReadings: MEASURE_MAX_READINGS, deadlineMs: MEASURE_DEADLINE_MS });
     } catch (e) {
       warnings.push(`Measurement failed: ${e.message}`);
+    }
+  }
+
+  // Weekly page history, same conditions: GSC is only asked when the traffic check worked.
+  if (!dryRun && traffic) {
+    try {
+      await fillPageHistory({ config, cwd, today, warnings });
+    } catch (e) {
+      warnings.push(`Page history failed: ${e.message}`);
     }
   }
 

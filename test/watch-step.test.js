@@ -758,6 +758,56 @@ describe('watch-step: AI crawlers and structured data', () => {
   });
 });
 
+describe('watch-step: page history', () => {
+  const historyFile = () => join(dir, 'seo/page-history.jsonl');
+  const rows = () => readFileSync(historyFile(), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const weeks = () => [...new Set(rows().filter(r => r.page === '_site').map(r => r.week))];
+  const quiet = { measureFn: async () => ({}) };
+
+  it('fills at most 4 missing weeks per run, newest first, with landing page rows and a site row', async () => {
+    await go('2026-11-30', quiet);
+
+    expect(weeks()).toEqual(['2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22']);
+    expect(rows().filter(r => r.week === '2026-11-22').map(r => r.page)).toEqual(['_site', url('page')]);
+    expect(rows().find(r => r.page === '_site').impressions).toBe(1000 + 99999);
+  });
+
+  it('leaves existing weeks untouched and continues with the next missing ones', async () => {
+    await go('2026-11-30', quiet);
+    const first = rows().filter(r => r.week === '2026-11-22');
+    gsc({ current: 5, previous: 5 });
+
+    await go('2026-12-01', quiet);
+
+    expect(weeks()).toHaveLength(8);
+    expect(rows().filter(r => r.week === '2026-11-22')).toEqual(first);
+  });
+
+  it('asks GSC for no history on a dry run or after a failed traffic check', async () => {
+    await go('2026-11-30', { ...quiet, dryRun: true });
+    expect(existsSync(historyFile())).toBe(false);
+
+    queryPageTotals.mockRejectedValue(new Error('GSC 500'));
+    await go('2026-11-30', quiet);
+    expect(existsSync(historyFile())).toBe(false);
+  });
+
+  it('keeps the weeks it got and warns when a later week fails', async () => {
+    let calls = 0;
+    queryPageTotals.mockImplementation(async () => {
+      // The traffic check asks twice first; the history weeks follow, and the third of them fails.
+      calls += 1;
+      if (calls === 5) throw new Error('GSC quota');
+      return [{ url: url('page'), impressions: 10, clicks: 1, position: 5 }];
+    });
+
+    const report = await go('2026-11-30', quiet);
+
+    expect(weeks()).toHaveLength(2);
+    expect(report.warnings).toContain('Page history incomplete: GSC quota');
+  });
+});
+
 describe('watch-step: daily measurement and health alerts', () => {
   const MERGED = '2026-08-01'; // d28 is due on 2026-09-08, overdue from 2026-09-15
   const TODAY = '2026-10-20';

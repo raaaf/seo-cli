@@ -31,7 +31,7 @@ function pct(n) {
 }
 
 function renderProject(summary) {
-  const { project, updated, total, counts, backlog, rank, suggestions, liveError } = summary;
+  const { project, updated, total, counts, backlog, rank, suggestions, liveError, traffic } = summary;
   const lines = [];
 
   lines.push(
@@ -66,6 +66,25 @@ function renderProject(summary) {
     if (moverStr.length) lines.push('  ' + pad(chalk.dim('Movers'), 18) + moverStr.join(chalk.dim('   ')));
   } else {
     lines.push('  ' + pad(chalk.dim('Rankings'), 18) + chalk.dim('no ranking data yet'));
+  }
+
+  if (traffic) {
+    const change = (now, before) => (before ? `${now >= before ? '+' : ''}${(((now - before) / before) * 100).toFixed(0)}%` : 'n/a');
+    const { current, previous } = traffic.site;
+    lines.push(
+      '  ' + pad(chalk.dim('Traffic 28d'), 18) +
+      `${current.clicks} clicks (${change(current.clicks, previous.clicks)})` +
+      chalk.dim(' · ') + `${current.impressions} impr (${change(current.impressions, previous.impressions)})` +
+      chalk.dim(`   against the 28 days before, to ${traffic.ends.to}`)
+    );
+    const pageName = (url) => url.replace(/^https?:\/\/[^/]+/, '') || '/';
+    const up = traffic.movers.filter(m => m.delta > 0).slice(0, 2);
+    const down = traffic.movers.filter(m => m.delta < 0).slice(0, 1);
+    const moverStr = [
+      ...up.map(m => chalk.green('▲ ') + `${pageName(m.url)} ${m.from}→${m.to} clicks`),
+      ...down.map(m => chalk.red('▼ ') + `${pageName(m.url)} ${m.from}→${m.to} clicks`),
+    ];
+    if (moverStr.length) lines.push('  ' + pad(chalk.dim('Page movers'), 18) + moverStr.join(chalk.dim('   ')));
   }
 
   if (liveError) lines.push('  ' + pad(chalk.dim('Live'), 18) + chalk.yellow(`GSC pull failed: ${liveError}`));
