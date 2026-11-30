@@ -19,15 +19,20 @@
 // A/A shares are taken over pairs that got a verdict; the lift share over all pairs, so a pair the
 // rule cannot decide counts as not detected. Gated readings: d28 shares, twice negative (d28 and d56),
 // d56 shares are printed only.
-// Exit 0 ok, 1 a stage A number missed or an arm below its minimum n, 2 error (GSC, token), 3 only the
-// null simulation is over its limit.
+// (e) pooled comparison (`compare` and `decide` of src/lib/learning.js) on the raw effect of the d28 A/A pairs:
+// smallest group size with at most 10 % false `promoted`, at most 10 % false `suspended`, at most 5 %
+// `suspended` at a 1.25x effect and at least 80 % `promoted` at 1.5x; exit 1 when no size passes.
+// Exit 0 ok, 1 a stage A number missed, an arm below its minimum n or no group size in (e), 2 error (GSC,
+// token), 3 only the null simulation is over its limit.
 import { loadConfig, defaultLocale } from '../../src/lib/config.js';
 import { loadChanges } from '../../src/lib/changes.js';
 import { landingSlugs } from '../../src/lib/signals/rybbit.js';
 import { queryPageTotals } from '../../src/lib/gsc.js';
 import {
   addDays, windowsFor, isDue, normalizeUrl, urlToSlug, aggregatePages, buildControls, verdictFor, isOverlap, quantile, NONE, MIN_TARGET_IMPRESSIONS,
+  siteTotals, rawEffect,
 } from '../../src/lib/measure.js';
+import { rng, compare, decide } from '../../src/lib/learning.js';
 
 const STEP_DAYS = 28;
 const LIFT = 1.5;
@@ -46,21 +51,17 @@ const SEED = 20261130;
 const GSC_LAG_DAYS = 3;
 const MAX_HISTORY_DAYS = 480;
 const MIN_ELIGIBLE_TODAY = 8;
+const E_DRAWS = 2000;
+const E_PERMUTATIONS = 500;
+const E_SIZES = [[15, 5], [30, 10], [45, 15], [60, 20]];
+const E_LIFTS = [0.67, 1.0, 1.25, 1.5];
+const E_MIN_PICKER_PAIRS = 15;
+const E_SEED = 20261201;
+const Z95 = 1.96;
 
 const today = new Date().toISOString().slice(0, 10);
 const pct = (x) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : 'n/a');
 const share = (count, n) => (n > 0 ? count / n : NaN);
-
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6D2B79F5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function siteContext(dir) {
   const config = loadConfig(dir);
@@ -97,15 +98,20 @@ async function readingFor(ctx, { url, isOverlay, windows, key, baselineStored = 
   const afterData = await windowPages(windows[key]);
   const before = baselineStored ?? baselineData.pages.get(url) ?? NONE;
   if (before.impressions > 0 && !afterData.pages.has(url)) return { verdict: 'insufficient_data', reason: 'missing' };
-  const raw = afterData.pages.get(url) ?? NONE;
-  const after = { ...raw, clicks: raw.clicks * lift, impressions: raw.impressions * lift };
+  const observed = afterData.pages.get(url) ?? NONE;
+  const after = { ...observed, clicks: observed.clicks * lift, impressions: observed.impressions * lift };
   const touched = ctx.touchedIn(windows.baseline.startDate, windows.d56.endDate);
   for (const u of extraTouched) touched.add(u);
   const { controls, fromSite } = buildControls({
     baselineImpressions: before.impressions, isOverlay, locale: def, touched,
     baselinePages: baselineData.pages, baselineOthers: baselineData.others, afterPages: afterData.pages, afterOthers: afterData.others,
   });
-  return { ...verdictFor({ target: { before, after }, controls, siteControls: fromSite }), fromSite };
+  const site = siteTotals({
+    baselinePages: baselineData.pages, baselineOthers: baselineData.others, afterPages: afterData.pages, afterOthers: afterData.others,
+    exclude: new Set([...touched, url]),
+  });
+  const raw = rawEffect({ target: { before, after }, site });
+  return { ...verdictFor({ target: { before, after }, controls, siteControls: fromSite }), fromSite, raw };
 }
 
 // (a) due ledger readings recomputed, and how many untouched landing pages can serve as controls today.
@@ -262,7 +268,94 @@ async function backtest(dir, index) {
   out.push(`(d) null simulation (${NULL_DRAWS} draws, ${NULL_TREATED} treated vs ${NULL_HELD_OUT} held out, picker-like A/A effects n=${sim.n}): net <= ${NULL_NET_LOW} or >= ${NULL_NET_HIGH} in ${pct(sim.share)}${sim.over ? '  OVER LIMIT' : ''}`);
   out.push(misses.length ? `MISSED: ${misses.join('; ')}` : 'stage A numbers: all met');
   console.log(out.join('\n'));
-  return { missed: misses.length > 0, nullOver: sim.over };
+  return { missed: misses.length > 0, nullOver: sim.over, units: aa.filter(p => p.d28.raw).map(p => ({ y: p.d28.raw.log, date: p.date, picker: p.picker })) };
+}
+
+const mean = (xs) => xs.reduce((a, x) => a + x, 0) / xs.length;
+const sd = (xs) => (xs.length > 1 ? Math.sqrt(xs.reduce((a, x) => a + (x - mean(xs)) ** 2, 0) / (xs.length - 1)) : 0);
+
+// Wilson 95 % interval of a share.
+function wilson(count, n) {
+  const p = count / n;
+  const centre = p + Z95 ** 2 / (2 * n);
+  const spread = Z95 * Math.sqrt((p * (1 - p)) / n + Z95 ** 2 / (4 * n * n));
+  const denom = 1 + Z95 ** 2 / n;
+  return { low: (centre - spread) / denom, high: (centre + spread) / denom };
+}
+
+// Largest-remainder split of `total` over `weights`, no entry above its cap.
+function apportion(total, weights, caps) {
+  const sum = weights.reduce((a, w) => a + w, 0);
+  const parts = weights.map((w, i) => Math.min(caps[i], Math.floor((total * w) / sum)));
+  while (parts.reduce((a, x) => a + x, 0) < total) {
+    const open = parts.map((x, i) => ({ i, rest: (total * weights[i]) / sum - x })).filter(o => parts[o.i] < caps[o.i]);
+    parts[open.sort((a, b) => b.rest - a.rest)[0].i]++;
+  }
+  return parts;
+}
+
+function shuffle(list, rand) {
+  const copy = [...list];
+  for (let j = copy.length - 1; j > 0; j--) {
+    const k = Math.floor(rand() * (j + 1));
+    [copy[j], copy[k]] = [copy[k], copy[j]];
+  }
+  return copy;
+}
+
+// (e) pooled comparison on the d28 A/A pairs of all sites. Returns true when a group size passes all limits.
+function armE(sites) {
+  const out = ['== (e) pooled comparison on the raw effect (d28 A/A pairs, all targets)'];
+  const all = sites.flat();
+  for (const [i, units] of sites.entries()) {
+    const ys = units.map(u => u.y);
+    const m = mean(ys);
+    const dates = [...new Set(units.map(u => u.date))];
+    const between = dates.reduce((a, d) => { const g = units.filter(u => u.date === d); return a + g.length * (mean(g.map(u => u.y)) - m) ** 2; }, 0);
+    const total = ys.reduce((a, y) => a + (y - m) ** 2, 0);
+    out.push(`site ${i + 1}: pairs=${units.length} sd(y)=${sd(ys).toFixed(3)} variance between pseudo dates=${pct(total > 0 ? between / total : NaN)}`);
+  }
+  const pickerY = all.filter(u => u.picker).map(u => u.y);
+  if (pickerY.length < E_MIN_PICKER_PAIRS) {
+    out.push(`picker-like pairs ${pickerY.length} below ${E_MIN_PICKER_PAIRS}`);
+    console.log(out.join('\n'));
+    return false;
+  }
+  const s = Math.max(1, sd(pickerY) / sd(all.map(u => u.y)));
+  out.push(`spread of picked pages: picker-like pairs=${pickerY.length} s=${s.toFixed(3)}`);
+  const scaled = sites.map(units => { const m = mean(units.map(u => u.y)); return units.map(u => m + s * (u.y - m)); });
+
+  const rand = rng(E_SEED);
+  let passing = null;
+  for (const [nt, nh] of E_SIZES) {
+    const need = nt + nh;
+    if (need > all.length) { out.push(`size ${nt}/${nh}: not computable (${all.length} pairs)`); continue; }
+    const perSite = apportion(need, scaled.map(ys => ys.length), scaled.map(ys => ys.length));
+    const treatedPerSite = apportion(nt, perSite, perSite);
+    const counts = Object.fromEntries(E_LIFTS.map(l => [l, { promoted: 0, suspended: 0 }]));
+    for (let d = 0; d < E_DRAWS; d++) {
+      const seed = Math.floor(rand() * 4294967296);
+      const drawn = scaled.map((ys, i) => shuffle(ys, rand).slice(0, perSite[i]).map((y, j) => ({ stratum: i, treated: j < treatedPerSite[i], y })));
+      for (const lift of E_LIFTS) {
+        const units = drawn.flat().map(u => (u.treated ? { ...u, y: u.y + Math.log(lift) } : u));
+        const state = decide(compare(units, { seed, permutations: E_PERMUTATIONS }), { treated: nt, holdout: nh });
+        if (state === 'promoted' || state === 'suspended') counts[lift][state]++;
+      }
+    }
+    const rate = (lift, state) => counts[lift][state] / E_DRAWS;
+    const checks = [
+      ['promoted at 1.0 <= 10%', wilson(counts[1.0].promoted, E_DRAWS).high <= 0.1],
+      ['suspended at 1.0 <= 10%', wilson(counts[1.0].suspended, E_DRAWS).high <= 0.1],
+      ['suspended at 1.25 <= 5%', wilson(counts[1.25].suspended, E_DRAWS).high <= 0.05],
+      ['promoted at 1.5 >= 80%', wilson(counts[1.5].promoted, E_DRAWS).low >= 0.8],
+    ];
+    out.push(`size ${nt}/${nh}: promoted 1.0=${pct(rate(1.0, 'promoted'))} suspended 1.0=${pct(rate(1.0, 'suspended'))} suspended 1.25=${pct(rate(1.25, 'suspended'))} promoted 1.5=${pct(rate(1.5, 'promoted'))} (info: promoted 1.25=${pct(rate(1.25, 'promoted'))} suspended 0.67=${pct(rate(0.67, 'suspended'))})`);
+    out.push(`    limits: ${checks.map(([label, ok]) => `${label} ${ok ? 'ok' : 'MISSED'}`).join('; ')}`);
+    if (passing === null && checks.every(([, ok]) => ok)) passing = { nt, nh };
+  }
+  out.push(passing ? `MIN_TREATED=${passing.nt} MIN_HOLDOUT=${passing.nh}` : 'no group size passes all limits');
+  console.log(out.join('\n'));
+  return passing !== null;
 }
 
 const dirs = process.argv.slice(2);
@@ -272,15 +365,20 @@ if (dirs.length === 0) {
 }
 let missed = false;
 let nullOver = false;
+let pooledOk = false;
 try {
+  const sites = [];
   for (const [i, dir] of dirs.entries()) {
     const r = await backtest(dir, i);
     missed ||= r.missed;
     nullOver ||= r.nullOver;
+    sites.push(r.units);
   }
+  pooledOk = armE(sites);
 } catch (e) {
   console.error(`Backtest failed: ${e.message}`);
   process.exit(2);
 }
-console.log(`exit ${missed ? 1 : nullOver ? 3 : 0}`);
-process.exit(missed ? 1 : nullOver ? 3 : 0);
+const code = missed || !pooledOk ? 1 : nullOver ? 3 : 0;
+console.log(`exit ${code}`);
+process.exit(code);
