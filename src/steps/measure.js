@@ -4,6 +4,7 @@ import { loadChanges, saveChanges } from '../lib/changes.js';
 import { queryPageTotals } from '../lib/gsc.js';
 import { format } from '../lib/date.js';
 import { parseOverlayKey } from '../lib/improvements.js';
+import { loadIndexStatus, isIndexed } from '../lib/index-status.js';
 import { rybbitActive, landingSlugs, getRybbitStats, readingStats } from '../lib/signals/rybbit.js';
 import {
   addDays, windowsFor, isDue, normalizeUrl, urlToSlug, aggregatePages, sumMetrics, buildControls,
@@ -60,9 +61,20 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
     return stats.error ? null : readingStats(stats.pages, keys);
   }
 
-  // Every reading carries its Rybbit values (the GSC verdict never depends on them).
+  // Index state of an entry's pages in the current snapshot: indexed once any of them is; null when the snapshot
+  // does not know them (or their check ran out of quota).
+  let indexEntries = null;
+  function indexOf(entry) {
+    indexEntries ??= new Map(loadIndexStatus(cwd).entries.map(e => [normalizeUrl(e.url), e]));
+    const known = entry.urls.map(u => indexEntries.get(normalizeUrl(u))).filter(e => e && e.coverageState !== 'unknown');
+    return known.length ? { indexed: known.some(e => isIndexed(e)) } : null;
+  }
+
+  // Every reading carries its Rybbit values (the GSC verdict never depends on them) and, for an entry with an
+  // index base, the index state.
   async function measureEntry(entry, key) {
-    const reading = await measureGsc(entry, key);
+    let reading = await measureGsc(entry, key);
+    if (entry.index_base) reading = { ...reading, index: indexOf(entry) };
     if (rybbitOn) return { ...reading, rybbit: await rybbitFor(entry, reading.window) };
     return rybbitDeferred ? { ...reading, rybbit: null } : reading;
   }

@@ -712,6 +712,66 @@ describe('change ledger kinds and predictions', () => {
 
     expect(loadChanges(dir).entries).toEqual([expect.objectContaining({ slug: 'k-seite', kind: 'new', predicted: queue })]);
   });
+
+  it('carries the index base from the improvements entry and from the keyword into the ledger, and adds none to old entries', async () => {
+    discover.mockResolvedValue({ version: 1, keywords: [] });
+    const base = { date: '2026-10-01', indexed: false };
+    const newBase = { date: '2026-10-01', indexed: false };
+    seedState('improvements.json', { version: 1, entries: [
+      { slug: 'preise', date: '2026-10-01', pr_url: URL_A, index_base: base },
+      { slug: 'alt', date: '2026-10-01', pr_url: 'https://github.com/o/demo/pull/23' },
+    ] });
+    seedState('keywords.json', { keywords: [{ keyword: 'k', status: 'pr_opened', score: 9, target_slug: 'k-seite', pr_url: URL_B, pr_opened_at: '2026-10-01', index_base: newBase }] });
+    getPR.mockResolvedValue({ state: 'merged', mergedAt: '2026-10-03T09:00:00Z' });
+
+    await run();
+
+    const bySlug = Object.fromEntries(loadChanges(dir).entries.map(e => [e.slug, e]));
+    expect(bySlug.preise.index_base).toEqual(base);
+    expect(bySlug['k-seite'].index_base).toEqual(newBase);
+    expect(bySlug.alt).not.toHaveProperty('index_base');
+  });
+
+  it('stores a new page as not indexed on its keyword when the page is generated', async () => {
+    discover.mockResolvedValue(keywordsData());
+    createPRs.mockImplementation(async ({ keywordsData: kd }) => {
+      Object.assign(kd.keywords[0], { status: 'pr_opened', pr_url: URL_B });
+      return opened(URL_B);
+    });
+
+    await run();
+
+    expect(loadKeywords(dir).keywords[0].index_base).toEqual({ date: format(new Date()), indexed: false });
+  });
+
+  it('stores the snapshot state of an existing page on its improvements entry when the PR opens', async () => {
+    seedGscPage();
+    discover.mockResolvedValue({ version: 1, keywords: [] });
+    seedState('index-status.json', { version: 1, entries: [{ url: 'https://demo.example/preise', verdict: 'FAIL', coverageState: 'Crawled - currently not indexed' }] });
+    prepareImprove.mockResolvedValue({ slug: 'preise', files: [], record: {}, prTitle: 't', prBody: 'b' });
+    publishImprove.mockImplementation(async () => {
+      seedState('improvements.json', { version: 1, entries: [{ slug: 'preise', date: format(new Date()), pr_url: URL_A }] }); // what publishImprove records
+      return URL_A;
+    });
+
+    await run();
+
+    expect(loadImprovements(dir).entries[0].index_base).toEqual({ date: format(new Date()), indexed: false });
+  });
+
+  it('stores no index base for a page the snapshot does not know', async () => {
+    seedGscPage();
+    discover.mockResolvedValue({ version: 1, keywords: [] });
+    prepareImprove.mockResolvedValue({ slug: 'preise', files: [], record: {}, prTitle: 't', prBody: 'b' });
+    publishImprove.mockImplementation(async () => {
+      seedState('improvements.json', { version: 1, entries: [{ slug: 'preise', date: format(new Date()), pr_url: URL_A }] });
+      return URL_A;
+    });
+
+    await run();
+
+    expect(loadImprovements(dir).entries[0]).not.toHaveProperty('index_base');
+  });
 });
 
 describe('behaviour matrix of the improve slots', () => {

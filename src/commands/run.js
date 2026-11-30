@@ -9,7 +9,7 @@ import {
   loadKeywords, saveKeywords, getPending, newPagesThisMonth, KEYWORD_STATUS, releasePending,
 } from '../lib/keywords.js';
 import { loadImprovements, saveImprovements, parseOverlayKey } from '../lib/improvements.js';
-import { overlayUrl } from '../lib/measure.js';
+import { overlayUrl, normalizeUrl } from '../lib/measure.js';
 import { loadChanges, saveChanges, upsertEntry, markSkipped, REWRITE_KINDS } from '../lib/changes.js';
 import { getPR, deleteBranch } from '../lib/github.js';
 import { strictValidateOpts } from '../lib/landings.js';
@@ -34,7 +34,7 @@ import { assessAlerts } from '../steps/assess.js';
 import { activeSeasons } from '../lib/seasons.js';
 import { annotateFollowups } from '../lib/assessed-rewrite.js';
 import { loadAlerts } from '../lib/watch.js';
-import { loadIndexStatus } from '../lib/index-status.js';
+import { loadIndexStatus, isIndexed } from '../lib/index-status.js';
 import { buildQueue, nextInLine, DRAFT_TYPES, predictedOf } from '../lib/queue.js';
 import { revertWorseRewrites } from '../steps/revert.js';
 import { collectCandidates, engagementOf, saveQueue, reportQueue } from '../steps/queue.js';
@@ -307,19 +307,43 @@ const withinBackfill = (date) => {
 };
 
 // `predicted` is what the queue expected of the change (`{ type, score, basis }`), kept for the later look back.
-function ledgerEntry({ kind, slug, urls, prUrl, mergedAt, predicted }) {
+// `indexBase` is the index state of the page when its PR opened (`{ date, indexed }`), the start of the index outcome.
+function ledgerEntry({ kind, slug, urls, prUrl, mergedAt, predicted, indexBase }) {
   return {
     id: prUrl, kind, slug, urls, pr_url: prUrl, merged_at: mergedAt.slice(0, 10),
     baseline: null, readings: { d28: null, d56: null }, revert_candidate: false,
     ...(predicted ? { predicted } : {}),
+    ...(indexBase ? { index_base: indexBase } : {}),
   };
+}
+
+// Index state of an existing page when its PR opens, from the last snapshot; null when the snapshot does not
+// know the page (not in the sitemap, or its check ran out of quota): no base, no outcome later.
+function indexBaseOf(config, cwd, slug) {
+  const url = parseOverlayKey(slug) ? overlayUrl(config, slug) : baseUrlOf(config) + localeUrlPath(config, slug, getDefaultLocale(config));
+  const found = loadIndexStatus(cwd).entries.find(e => normalizeUrl(e.url) === normalizeUrl(url));
+  return found && found.coverageState !== 'unknown' ? { date: format(new Date()), indexed: isIndexed(found) } : null;
+}
+
+// The improvements entry the PR just got carries the base; its ledger entry copies it once the PR is merged.
+function storeIndexBase({ config, cwd, slug, prUrl, warnings }) {
+  try {
+    const base = indexBaseOf(config, cwd, slug);
+    const improvements = loadImprovements(cwd);
+    const entry = base && improvements.entries.find(e => e.pr_url === prUrl);
+    if (!entry) return;
+    entry.index_base = base;
+    saveImprovements(improvements, cwd);
+  } catch (e) {
+    warnings.push(`Index base of ${slug} not stored: ${e.message}`);
+  }
 }
 
 const baseUrlOf = (config) => String(config.base_url || '').replace(/\/+$/, '');
 
 function newPageEntry(kw, mergedAt, config) {
   const paths = kw.sitemap_slugs?.length ? kw.sitemap_slugs : [localeUrlPath(config, kw.target_slug, getDefaultLocale(config))];
-  return ledgerEntry({ kind: 'new', slug: kw.target_slug, urls: paths.map(p => baseUrlOf(config) + p), prUrl: kw.pr_url, mergedAt, predicted: kw.queue });
+  return ledgerEntry({ kind: 'new', slug: kw.target_slug, urls: paths.map(p => baseUrlOf(config) + p), prUrl: kw.pr_url, mergedAt, predicted: kw.queue, indexBase: kw.index_base });
 }
 
 // The counterpart is named by the page's `alternate:` field, which is only on disk after the merge was pulled.
@@ -329,8 +353,9 @@ function rewriteEntry(item, mergedAt, config, cwd) {
   const base = baseUrlOf(config);
   const kind = item.revert ? 'revert' : item.snippet ? 'snippet' : item.faq ? 'faq' : 'rewrite';
   const predicted = item.queue;
+  const indexBase = item.index_base;
   if (parseOverlayKey(item.slug)) {
-    return ledgerEntry({ kind, slug: item.slug, urls: [overlayUrl(config, item.slug)], prUrl: item.pr_url, mergedAt, predicted });
+    return ledgerEntry({ kind, slug: item.slug, urls: [overlayUrl(config, item.slug)], prUrl: item.pr_url, mergedAt, predicted, indexBase });
   }
   const urls = [base + localeUrlPath(config, item.slug, getDefaultLocale(config))];
   try {
@@ -338,7 +363,7 @@ function rewriteEntry(item, mergedAt, config, cwd) {
     const alternate = config.counterpart_locale ? parseFrontmatter(readFileSync(file, 'utf8')).parsed?.alternate : null;
     if (alternate) urls.push(`${base}${config.counterpart_url_prefix || ''}/${alternate}`);
   } catch { /* page not on disk: measured without its counterpart */ }
-  return ledgerEntry({ kind, slug: item.slug, urls, prUrl: item.pr_url, mergedAt, predicted });
+  return ledgerEntry({ kind, slug: item.slug, urls, prUrl: item.pr_url, mergedAt, predicted, indexBase });
 }
 
 // Merged PRs the ledger does not know yet: published keywords (the main loop skips
@@ -637,6 +662,8 @@ export async function runCommand(opts) {
               generatedPages.push(page);
               kw.status = KEYWORD_STATUS.PR_OPENED;
               kw.queue = predictedOf(whyOf(keywordEntries.get(kw)));
+              // A new page is in no index snapshot yet: its outcome starts from not indexed.
+              kw.index_base = { date: format(new Date()), indexed: false };
               awaiting.add(kw);
             }
             return pages;
@@ -715,6 +742,7 @@ export async function runCommand(opts) {
         try {
           const url = await publishImprove(prepared, { config, cwd, warnings: report.warnings });
           if (url) {
+            storeIndexBase({ config, cwd, slug: prepared.slug, prUrl: url, warnings: report.warnings });
             entryOf.get(prepared).status = 'opened';
             report.prs.push({ url, slug: prepared.slug, ...prKind(prepared), ...(prepared.auto === false ? { held: true } : {}) });
             if (prepared.season) refreshedSlug = prepared.slug;

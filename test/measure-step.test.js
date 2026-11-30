@@ -533,6 +533,49 @@ describe('measure-step: bounded daily run', () => {
   });
 });
 
+describe('measure-step: index outcome', () => {
+  const base = { date: '2026-07-30', indexed: false };
+  const fresh = (over = {}) => entry({ id: 'pr3', kind: 'new', slug: 'fresh', urls: [url('fresh')], pr_url: 'pr3', ...over });
+  const snapshot = (...entries) => {
+    mkdirSync(join(dir, 'seo'), { recursive: true });
+    writeFileSync(join(dir, 'seo/index-status.json'), JSON.stringify({ version: 1, entries }));
+  };
+  const d28 = () => loadChanges(dir).entries[0].readings.d28;
+
+  it('puts the current index state on the reading of an entry with an index base', async () => {
+    seed(fresh({ index_base: base }));
+    snapshot({ url: url('fresh'), verdict: 'PASS', coverageState: 'Submitted and indexed' });
+    mockGsc({ d28: { [url('fresh')]: [10] } });
+
+    await run({ today: '2026-09-15' });
+
+    expect(d28().index).toEqual({ indexed: true });
+  });
+
+  it('reports not indexed while the snapshot says so, and null when it does not know the page', async () => {
+    seed(fresh({ index_base: base }));
+    snapshot({ url: url('fresh'), verdict: 'FAIL', coverageState: 'Crawled - currently not indexed' });
+    mockGsc({ d28: { [url('fresh')]: [10] } });
+    await run({ today: '2026-09-15' });
+    expect(d28().index).toEqual({ indexed: false });
+
+    seed(fresh({ index_base: base }));
+    snapshot({ url: url('other'), verdict: 'PASS' });
+    await run({ today: '2026-09-15' });
+    expect(d28().index).toBeNull();
+  });
+
+  it('leaves the reading of an entry without an index base as it was', async () => {
+    seed(fresh());
+    snapshot({ url: url('fresh'), verdict: 'PASS' });
+    mockGsc({ d28: { [url('fresh')]: [10] } });
+
+    await run({ today: '2026-09-15' });
+
+    expect(d28()).not.toHaveProperty('index');
+  });
+});
+
 describe('snippet tests are measured like rewrites', () => {
   it('flags a snippet test as revert candidate after two negative readings', async () => {
     seed(entry({ kind: 'snippet', baseline: { window: W.baseline, clicks: 0, impressions: 1000, ctr: 0, position: 5 }, readings: { d28: { verdict: 'negative', effect: 0.5 }, d56: null } }));
