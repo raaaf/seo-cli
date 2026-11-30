@@ -72,6 +72,7 @@ const { loadChanges } = await import('../src/lib/changes.js');
 const { makeCatalog } = await import('./helpers/catalog.js');
 const { format } = await import('../src/lib/date.js');
 const { BudgetExceededError } = await import('../src/lib/budget.js');
+const { isHoldout, isoWeekOf } = await import('../src/lib/queue.js');
 
 const REQUIRED = ['ANTHROPIC_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'SERPAPI_KEY', 'GITHUB_TOKEN'];
 let dir, cwd, saved, logs, reportPath;
@@ -108,6 +109,8 @@ beforeEach(() => {
   saved = {};
   for (const k of REQUIRED) { saved[k] = process.env[k]; process.env[k] = 'x'; }
   reportPath = join(dir, 'report.json');
+  // A Search Console pick is held out by a hash of its slug: off here, the draw tests switch it on.
+  CONFIG.learning = { holdout: false };
   for (const fn of [discover, generatePage, generateCounterpart, validate, createPRs, prepareImprove, publishImprove, preparePrune, track, measure, assessAlerts, commitState, getPR, deleteBranch, reviewPage]) fn.mockReset();
   getLlmStats.mockReset();
   loadCatalog.mockReset();
@@ -130,7 +133,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation((...a) => logs.push(a.join(' ')));
 });
 afterEach(() => {
-  for (const k of ['base_url', 'overlays', 'paused', 'max_prs_per_run', 'seasons', 'assessed_rewrites']) delete CONFIG[k];
+  for (const k of ['base_url', 'overlays', 'paused', 'max_prs_per_run', 'seasons', 'assessed_rewrites', 'learning']) delete CONFIG[k];
   CONFIG.weekly_cap = 2;
   process.chdir(cwd);
   for (const k of REQUIRED) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
@@ -1057,6 +1060,101 @@ describe('the action queue', () => {
       await run();
 
       expect(report().warnings.join('\n')).toMatch(/Draft for alt .* has waited 20 days/);
+    });
+  });
+
+  describe('draws of the pooled comparison', () => {
+    const today = () => format(new Date());
+    const slugFor = (holdout) => Array.from({ length: 200 }, (_, i) => `page-${i}`).find(sl => isHoldout(sl, isoWeekOf(today()), 'rewrite') === holdout);
+    const draws = () => loadChanges(dir).draws;
+    beforeEach(() => {
+      CONFIG.learning = {};
+      discover.mockResolvedValue({ version: 1, keywords: [] });
+    });
+
+    it('records a held-out pick, runs no LLM and opens no PR, and does not warn about an unopened PR', async () => {
+      const slug = slugFor(true);
+      seedGscPage(slug);
+
+      await run();
+
+      expect(prepareImprove).not.toHaveBeenCalled();
+      expect(publishImprove).not.toHaveBeenCalled();
+      expect(draws()).toEqual([{
+        id: `draw:${slug}:rewrite:${today()}`, arm: 'holdout', key: 'rewrite:gsc', slug, type: 'rewrite',
+        urls: [`https://demo.example/${slug}`], drawn_at: today(), baseline: null, readings: { d28: null },
+      }]);
+      expect(loadChanges(dir).entries).toEqual([]);
+      expect(queueOf()).toEqual([['rewrite', slug, 'holdout', 'holdout']]);
+      expect(report().warnings.join('\n')).not.toMatch(/no PR was opened/);
+    });
+
+    it('records a treated pick before it is prepared, so a failing preparation keeps its unit', async () => {
+      const slug = slugFor(false);
+      seedGscPage(slug);
+      prepareImprove.mockRejectedValue(new Error('boom'));
+
+      await run();
+
+      expect(draws().map(d => [d.slug, d.arm])).toEqual([[slug, 'treated']]);
+    });
+
+    it('writes one draw for a treated pick that is picked again inside the window', async () => {
+      const slug = slugFor(false);
+      seedGscPage(slug);
+      prepareImprove.mockResolvedValue(null);
+
+      await run();
+      await run();
+
+      expect(prepareImprove).toHaveBeenCalledTimes(2);
+      expect(draws()).toHaveLength(1);
+    });
+
+    it('skips the page of a holdout draw for the whole window', async () => {
+      const slug = slugFor(false);
+      seedGscPage(slug);
+      seedState('changes.json', { version: 1, entries: [], draws: [{ id: 'd', arm: 'holdout', slug, type: 'rewrite', drawn_at: format(new Date(Date.now() - 10 * 86400000)), readings: { d28: null } }], skipped: [] });
+
+      await run();
+
+      expect(prepareImprove).not.toHaveBeenCalled();
+      expect(draws()).toHaveLength(1);
+    });
+
+    it('records a held-out pick that only reaches its turn through the cap', async () => {
+      const slug = slugFor(true);
+      CONFIG.max_prs_per_run = 1;
+      CONFIG.seasons = SEASON();
+      pagesOnDisk('muttertag');
+      seedGscPage(slug);
+      prepareImprove.mockResolvedValue(null);
+
+      await run();
+
+      expect(prepareImprove).toHaveBeenCalledTimes(1);
+      expect(draws().map(d => [d.slug, d.arm])).toEqual([[slug, 'holdout']]);
+      expect(queueOf()).toEqual(expect.arrayContaining([['refresh', 'muttertag', 'deferred', 'not_prepared'], ['rewrite', slug, 'holdout', 'holdout']]));
+    });
+
+    it('tells a sibling PR to leave the page of a held-out pick alone', async () => {
+      const slug = slugFor(true);
+      CONFIG.seasons = SEASON();
+      pagesOnDisk('muttertag');
+      seedGscPage(slug);
+      prepareImprove.mockResolvedValue(null);
+
+      await run();
+
+      expect(prepareImprove.mock.calls[0][0].skip).toContain(slug);
+    });
+
+    it('draws nothing on a dry run', async () => {
+      seedGscPage(slugFor(true));
+
+      await run({ dryRun: true });
+
+      expect(existsSync(join(dir, 'seo', 'changes.json'))).toBe(false);
     });
   });
 

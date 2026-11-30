@@ -94,8 +94,10 @@ export function isoWeekOf(day) {
 /** One page in one week and type is held out with a chance of one in four, the same on every machine. */
 export const isHoldout = (slug, week, type) => createHash('sha256').update([slug, week, type].join('|')).digest()[0] % 4 === 0;
 
+export const isFreshDraw = (draw, today) => daysBetween(draw.drawn_at, today) < DRAW_DAYS;
+
 /** The stored draw of this page and type that is still younger than DRAW_DAYS days, if any. */
-export const freshDraw = (draws, slug, type, today) => draws.find(d => d.slug === slug && d.type === type && daysBetween(d.drawn_at, today) < DRAW_DAYS);
+export const freshDraw = (draws, slug, type, today) => draws.find(d => d.slug === slug && d.type === type && isFreshDraw(d, today));
 
 /**
  * `treated` or `holdout` for a queue entry the pooled comparison draws, null for every other one: only

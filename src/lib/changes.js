@@ -11,15 +11,18 @@ export const REWRITE_KINDS = ['rewrite', 'snippet', 'faq', 'revert'];
  * Ledger of every merged seo PR: `{ id (PR url), kind: 'new' | 'rewrite' | 'snippet' | 'faq' | 'revert', slug,
  * urls, pr_url, merged_at, baseline, readings: { d28, d56 }, revert_candidate, predicted? ({ type, score, basis }, what the queue expected),
  * revert? ({ status, date, pr_url?, reason? }, set by steps/revert.js), unmapped? }`, plus `skipped: [{ id, reason }]` for merged PRs that were read and will
- * never get an entry (no real merge date, too old), so they are not read again.
+ * never get an entry (no real merge date, too old), so they are not read again, and `draws: [{ id, arm: 'treated' | 'holdout',
+ * key, slug, type, urls, drawn_at, baseline, readings: { d28 } }]`, the units of the pooled comparison: every started Search
+ * Console pick of both arms, measured by `measureDraw`. Draws never mix with `entries`, so the brake, the recrawl lock and
+ * the revert rule do not see them.
  * A corrupt file throws instead of reading as empty, so the next save cannot
  * wipe the history.
  */
 export function loadChanges(cwd = process.cwd()) {
   const path = join(cwd, CHANGES_FILE);
-  if (!existsSync(path)) return { version: 1, updated: null, entries: [], skipped: [] };
+  if (!existsSync(path)) return { version: 1, updated: null, entries: [], draws: [], skipped: [] };
   try {
-    return { version: 1, updated: null, entries: [], skipped: [], ...JSON.parse(readFileSync(path, 'utf8')) };
+    return { version: 1, updated: null, entries: [], draws: [], skipped: [], ...JSON.parse(readFileSync(path, 'utf8')) };
   } catch (e) {
     throw new Error(`Failed to parse ${CHANGES_FILE}: ${e.message}`, { cause: e });
   }

@@ -35,7 +35,7 @@ import { activeSeasons } from '../lib/seasons.js';
 import { annotateFollowups } from '../lib/assessed-rewrite.js';
 import { loadAlerts } from '../lib/watch.js';
 import { loadIndexStatus, isIndexed } from '../lib/index-status.js';
-import { buildQueue, nextInLine, DRAFT_TYPES, predictedOf } from '../lib/queue.js';
+import { buildQueue, nextInLine, freshDraw, DRAFT_TYPES, predictedOf } from '../lib/queue.js';
 import { revertWorseRewrites } from '../steps/revert.js';
 import { collectCandidates, engagementOf, saveQueue, reportQueue } from '../steps/queue.js';
 import { submitFixes } from '../steps/diagnose.js';
@@ -84,13 +84,13 @@ function failureWarning(entry, e) {
 }
 
 
-// Ledger entries for the queue's brake; an unreadable ledger is a warning and no brake.
-function ledgerEntries(cwd, warnings) {
+// The change ledger for the queue's brake and draws; an unreadable ledger is a warning and no brake.
+function ledgerForQueue(cwd, warnings) {
   try {
-    return loadChanges(cwd).entries;
+    return loadChanges(cwd);
   } catch (e) {
     warnings.push(`Change ledger unreadable for the queue: ${e.message}`);
-    return [];
+    return { entries: [], draws: [] };
   }
 }
 
@@ -627,9 +627,13 @@ export async function runCommand(opts) {
     let refreshedSlug = null;
 
     const candidates = await collectCandidates({ config, cwd, catalogDown, toGenerate: due, engagement: engagementOf(rybbit?.pages, config), warnings: report.warnings });
+    // Built once here: `activeSeasons` warns on every call. A season page is never drawn.
+    const seasons = activeSeasons(config.seasons);
+    const today = format(new Date());
+    const ledger = ledgerForQueue(cwd, report.warnings);
     const built = buildQueue({
-      candidates, executed, config, today: format(new Date()),
-      alerts: loadAlerts(cwd, []).open, changes: ledgerEntries(cwd, report.warnings),
+      candidates, executed, config, today,
+      alerts: loadAlerts(cwd, []).open, changes: ledger.entries, draws: ledger.draws, exempt: new Set(seasons.flatMap(s => s.pages)),
       improvements: loadImprovements(cwd), indexEntries: loadIndexStatus(cwd).entries,
     });
     queue = built.queue;
@@ -689,8 +693,30 @@ export async function runCommand(opts) {
       if (entry.type === 'prune') return preparePrune(entry.pick, { config, cwd });
       return prepareImprove({ ...common, pick: entry.pick }, cwd);
     };
+    // The pages of held-out entries: no sibling PR may edit them (inbound links), or the draw would measure a change.
+    const heldOut = queue.filter(e => e.status === 'holdout').flatMap(e => e.touches);
+    // The draw of an entry that starts, for both arms. One draw per page and type and window, so a retry reuses it.
+    const recordDraw = (entry) => {
+      try {
+        const ledger = loadChanges(cwd);
+        if (freshDraw(ledger.draws, entry.slug, entry.type, today)) return;
+        ledger.draws.push({
+          id: `draw:${entry.slug}:${entry.type}:${today}`, arm: entry.arm, key: `${entry.type}:gsc`, slug: entry.slug, type: entry.type,
+          urls: rewriteEntry({ slug: entry.slug }, today, config, cwd).urls, drawn_at: today, baseline: null, readings: { d28: null },
+        });
+        saveChanges(ledger, cwd);
+      } catch (e) {
+        report.warnings.push(`Draw of ${entry.slug} not recorded: ${e.message}`);
+      }
+    };
     const runEntry = async (entry) => {
-      const taken = touchedSlugs(preparedList);
+      if (entry.arm) recordDraw(entry);
+      if (entry.arm === 'holdout') {
+        Object.assign(entry, { status: 'holdout', reason: 'holdout' });
+        heldOut.push(...entry.touches);
+        return;
+      }
+      const taken = [...touchedSlugs(preparedList), ...heldOut];
       if (entry.touches.some(t => taken.includes(t))) { Object.assign(entry, { status: 'deferred', reason: 'overlap' }); return; }
       Object.assign(entry, { status: 'selected', reason: null });
       try {
@@ -709,7 +735,7 @@ export async function runCommand(opts) {
       }
     };
     if (!dryRun) {
-      for (const entry of queue.filter(e => e.status === 'selected' && e.type !== 'new_page')) await runEntry(entry);
+      for (const entry of queue.filter(e => ['selected', 'holdout'].includes(e.status) && e.type !== 'new_page')) await runEntry(entry);
       for (const entry of nextInLine(queue.filter(e => e.type !== 'new_page'), Infinity)) {
         if (used() >= maxPrs) break;
         await runEntry(entry);
@@ -772,7 +798,6 @@ export async function runCommand(opts) {
       }
     }
 
-    const seasons = activeSeasons(config.seasons);
     if (seasons.length > 0) {
       const had = new Set(keywordsBefore.keywords.map(k => k.keyword));
       report.seasons = seasons.map(({ name, peak }) => ({
