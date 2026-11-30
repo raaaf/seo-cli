@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { buildQueue, nextInLine, trafficBrake, whyBlock } from '../src/lib/queue.js';
+import { buildQueue, nextInLine, trafficBrake, whyBlock, isoWeekOf, isHoldout, drawArm } from '../src/lib/queue.js';
 
 const TODAY = '2026-11-16';
 const c = (type, slug, extra = {}) => ({ type, slug, source: 'gsc', why: 'w', score: 1, touches: [slug], ...extra });
-const build = (candidates, extra = {}) => buildQueue({ candidates, today: TODAY, config: { max_prs_per_run: 4, base_url: 'https://demo.example' }, ...extra });
+// The arm of a Search Console pick follows a hash of its slug, so these tests switch the draw off unless they test it.
+const build = (candidates, { config, ...extra } = {}) => buildQueue({ candidates, today: TODAY, config: { max_prs_per_run: 4, base_url: 'https://demo.example', learning: { holdout: false }, ...config }, ...extra });
 const statusOf = (result, slug) => result.queue.find(e => e.slug === slug);
 const days = (n) => new Date(Date.parse(`${TODAY}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
@@ -164,5 +165,88 @@ describe('locks and brake', () => {
 describe('whyBlock', () => {
   it('lists type, source, reason and score', () => {
     expect(whyBlock({ type: 'merge', source: 'alert', why: 'duplicate', score: 3 })).toBe('## Warum diese Aktion\n\n- Typ: merge\n- Quelle: alert\n- Begründung: duplicate\n- Score: 3\n\n');
+  });
+});
+
+describe('draw of the pooled comparison', () => {
+  const WEEK = isoWeekOf(TODAY);
+  const slugsOf = (holdout, type = 'rewrite', n = 3) => Array.from({ length: 400 }, (_, i) => `page-${i}`).filter(s => isHoldout(s, WEEK, type) === holdout).slice(0, n);
+  const [held1, held2] = slugsOf(true);
+  const [treated1, treated2] = slugsOf(false);
+  // Draws are on here: `learning` is not switched off.
+  const drawn = (candidates, { config, ...extra } = {}) => buildQueue({ candidates, today: TODAY, config: { max_prs_per_run: 4, ...config }, ...extra });
+  const entryOf = { today: TODAY, config: {} };
+
+  it('names the ISO week across a year boundary', () => {
+    expect(isoWeekOf('2026-12-31')).toBe('2026-W53');
+    expect(isoWeekOf('2027-01-04')).toBe('2027-W01');
+    expect(isoWeekOf('2026-11-16')).toBe('2026-W47');
+  });
+
+  it('holds out the same pages every time, one in four', () => {
+    const slugs = Array.from({ length: 400 }, (_, i) => `page-${i}`);
+    const first = slugs.filter(s => isHoldout(s, WEEK, 'rewrite'));
+    expect(slugs.filter(s => isHoldout(s, WEEK, 'rewrite'))).toEqual(first);
+    expect(first.length).toBeGreaterThanOrEqual(80);
+    expect(first.length).toBeLessThanOrEqual(120);
+  });
+
+  it('draws only Search Console rewrites, snippet tests and FAQ answers', () => {
+    const arm = (e, extra = {}) => drawArm({ slug: 'p', source: 'gsc', ...e }, { ...entryOf, ...extra });
+    expect(arm({ type: 'rewrite' })).not.toBeNull();
+    expect(arm({ type: 'snippet_test' })).not.toBeNull();
+    expect(arm({ type: 'faq' })).not.toBeNull();
+    expect(arm({ type: 'overlay' })).toBeNull();
+    expect(arm({ type: 'rewrite', source: 'alert' })).toBeNull();
+    expect(arm({ type: 'rewrite' }, { exempt: new Set(['p']) })).toBeNull();
+  });
+
+  it('draws nothing with learning.holdout: false', () => {
+    expect(drawArm({ type: 'rewrite', slug: held1, source: 'gsc' }, { today: TODAY, config: { learning: { holdout: false } } })).toBeNull();
+    expect(drawArm({ type: 'rewrite', slug: held1, source: 'gsc' }, { today: TODAY, config: { learning: {} } })).toBe('holdout');
+  });
+
+  it('keeps the arm of a stored draw younger than 70 days and ignores an older one', () => {
+    const draw = (arm, drawn_at) => [{ slug: held1, type: 'rewrite', arm, drawn_at }];
+    const arm = (draws) => drawArm({ type: 'rewrite', slug: held1, source: 'gsc' }, { ...entryOf, draws });
+    expect(arm(draw('treated', days(-69)))).toBe('treated');
+    expect(arm(draw('treated', days(-70)))).toBe('holdout');
+  });
+
+  it('records a held-out entry as holdout, leaves its room free and gives the next entry the slot', () => {
+    const result = drawn([c('rewrite', held1), c('rewrite', treated1)], { config: { max_prs_per_run: 1 } });
+    expect(statusOf(result, held1)).toMatchObject({ arm: 'holdout', status: 'holdout' });
+    expect(statusOf(result, treated1)).toMatchObject({ arm: 'treated', status: 'selected' });
+  });
+
+  it('gives two held-out entries ahead of a treated one no slot at all', () => {
+    const result = drawn([c('rewrite', held1, { score: 9 }), c('rewrite', held2, { score: 8 }), c('rewrite', treated1, { score: 1 })], { config: { max_prs_per_run: 1 } });
+    expect(result.queue.map(e => e.status)).toEqual(['holdout', 'holdout', 'selected']);
+  });
+
+  it('defers a held-out entry behind a full cap like a treated one, with its arm', () => {
+    const executed = [{ type: 'revert', slug: 'x', status: 'opened' }];
+    const result = drawn([c('rewrite', held1)], { executed, config: { max_prs_per_run: 1 } });
+    expect(statusOf(result, held1)).toMatchObject({ arm: 'holdout', status: 'deferred', reason: 'cap' });
+    expect(nextInLine(result.queue, 1)[0].arm).toBe('holdout');
+  });
+
+  it('lets the next page work take the reserved slot when a held-out snippet test would have', () => {
+    const [heldSnippet] = slugsOf(true, 'snippet_test');
+    const result = drawn([c('rewrite', treated1), c('snippet_test', heldSnippet), c('new_page', 'n', { source: 'gsc' })], { config: { max_prs_per_run: 1 } });
+    expect(statusOf(result, heldSnippet).status).toBe('holdout');
+    expect(statusOf(result, 'n').status).toBe('selected');
+    expect(statusOf(result, treated1)).toMatchObject({ status: 'deferred', reason: 'cap' });
+  });
+
+  it('keeps the page of a held-out entry from a sibling that would edit it', () => {
+    const result = drawn([c('rewrite', held1, { score: 9 }), c('rewrite', treated1, { score: 1, touches: [treated1, held1] })]);
+    expect(statusOf(result, held1).status).toBe('holdout');
+    expect(statusOf(result, treated1)).toMatchObject({ status: 'deferred', reason: 'overlap' });
+  });
+
+  it('gives no arm to an entry the queue blocks', () => {
+    const result = drawn([c('rewrite', held1), c('rewrite', treated2)], { config: { paused: true } });
+    expect(result.queue.some(e => 'arm' in e)).toBe(false);
   });
 });

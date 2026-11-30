@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { addDays } from './measure.js';
 import { defaultLocale, localeUrlPath } from './config.js';
 import { isWaiting, trimSlash, REASSESS_AFTER_DAYS } from './recrawl.js';
@@ -77,15 +78,46 @@ export function whyBlock({ type, source, why, score }) {
   ].join('\n');
 }
 
+// The pooled comparison draws only the Search Console picks that change one existing page.
+const DRAW_TYPES = new Set(['rewrite', 'snippet_test', 'faq']);
+/** A draw keeps its arm for this many days, so a retry of the same page stays in one unit. */
+export const DRAW_DAYS = 70;
+
+/** ISO week (`YYYY-Www`) of a YYYY-MM-DD day, in UTC. */
+export function isoWeekOf(day) {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + 3);
+  const week = 1 + Math.floor((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / DAY_MS / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+/** One page in one week and type is held out with a chance of one in four, the same on every machine. */
+export const isHoldout = (slug, week, type) => createHash('sha256').update([slug, week, type].join('|')).digest()[0] % 4 === 0;
+
+/** The stored draw of this page and type that is still younger than DRAW_DAYS days, if any. */
+export const freshDraw = (draws, slug, type, today) => draws.find(d => d.slug === slug && d.type === type && daysBetween(d.drawn_at, today) < DRAW_DAYS);
+
+/**
+ * `treated` or `holdout` for a queue entry the pooled comparison draws, null for every other one: only
+ * Search Console rewrites, snippet tests and FAQ answers, not a season page (`exempt`), not with
+ * `learning.holdout: false`. A stored draw of the same page and type wins over the hash.
+ */
+export function drawArm(entry, { draws = [], exempt = new Set(), today, config = {} }) {
+  if (!DRAW_TYPES.has(entry.type) || entry.source !== 'gsc' || exempt.has(entry.slug) || config.learning?.holdout === false) return null;
+  const stored = freshDraw(draws, entry.slug, entry.type, today);
+  return stored?.arm ?? (isHoldout(entry.slug, isoWeekOf(today), entry.type) ? 'holdout' : 'treated');
+}
+
 /**
  * Orders the candidates and decides which of them run: rank, dedup over `touches`, locks, brake, cap.
  * A candidate is `{ type, slug, source, why, score, touches: [slugs], ... }`. `executed` are entries that
  * already ran before the queue (the revert phase), each with its own `status` (`opened` counts against
  * the cap). Every returned entry carries `status` (`selected`, `opened`, `deferred`, `blocked`) and,
  * except for selected ones, a `reason`. One slot of the cap is kept for page work (new page, snippet
- * test, overlay). Returns `{ queue, warnings }`.
+ * test, overlay). Entries the pooled comparison draws carry `arm`; one of the `holdout` arm that would be
+ * chosen gets status `holdout` instead and leaves its room free. Returns `{ queue, warnings }`.
  */
-export function buildQueue({ candidates, executed = [], config = {}, today, alerts = [], changes = [], improvements = { entries: [] }, indexEntries = [] }) {
+export function buildQueue({ candidates, executed = [], config = {}, today, alerts = [], changes = [], improvements = { entries: [] }, indexEntries = [], draws = [], exempt = new Set() }) {
   const warnings = [];
   const open = improvements.entries?.filter(e => e.pr_url && !e.merged_at && !e.closed_at) ?? [];
   const held = open.filter(e => e.held);
@@ -134,17 +166,28 @@ export function buildQueue({ candidates, executed = [], config = {}, today, aler
     if (c.touches.some(t => taken.has(t))) { results.push({ ...c, status: 'deferred', reason: 'overlap' }); continue; }
     if (draft) draftsSelected++;
     c.touches.forEach(t => taken.add(t));
-    const entry = { ...c, status: 'selected', reason: null };
+    const arm = drawArm(c, { draws, exempt, today, config });
+    const entry = { ...c, ...(arm ? { arm } : {}), status: 'selected', reason: null };
     results.push(entry);
     eligible.push(entry);
   }
 
   const used = executed.filter(e => e.status === 'opened').length;
   const room = Math.max(0, (config.max_prs_per_run ?? 4) - used);
-  const reserved = eligible.find(c => AUTO_TYPES.has(c.type));
-  const chosen = new Set(reserved && room > 0 ? [reserved] : []);
-  for (const c of eligible) if (chosen.size < room) chosen.add(c);
-  for (const c of eligible) if (!chosen.has(c)) { c.status = 'deferred'; c.reason = 'cap'; }
+  // An entry that would be chosen starts: a held-out one is recorded and skipped, so its room stays free.
+  const chosen = new Set();
+  const start = (c) => {
+    if (c.arm === 'holdout') Object.assign(c, { status: 'holdout', reason: 'holdout' });
+    else chosen.add(c);
+  };
+  if (room > 0) {
+    for (const c of eligible.filter(e => AUTO_TYPES.has(e.type))) {
+      start(c);
+      if (chosen.size > 0) break;
+    }
+  }
+  for (const c of eligible) if (c.status === 'selected' && !chosen.has(c) && chosen.size < room) start(c);
+  for (const c of eligible) if (c.status === 'selected' && !chosen.has(c)) { c.status = 'deferred'; c.reason = 'cap'; }
 
   return { queue: [...executed, ...results], warnings };
 }
@@ -158,4 +201,4 @@ export function nextInLine(queue, room) {
 }
 
 /** What a ledger entry remembers about the decision, for the later look back (Etappe F). */
-export const predictedOf = ({ type, score, why }) => ({ type, score: score ?? null, basis: why });
+export const predictedOf = ({ type, score, why, source }) => ({ type, score: score ?? null, basis: why, source: source ?? null });
