@@ -187,6 +187,8 @@ describe('draw of the pooled comparison', () => {
     const slugs = Array.from({ length: 400 }, (_, i) => `page-${i}`);
     const first = slugs.filter(s => isHoldout(s, WEEK, 'rewrite'));
     expect(slugs.filter(s => isHoldout(s, WEEK, 'rewrite'))).toEqual(first);
+    // Pinned: a rate of one in three or one in five would still sit inside the bound.
+    expect(first).toHaveLength(96);
     expect(first.length).toBeGreaterThanOrEqual(80);
     expect(first.length).toBeLessThanOrEqual(120);
   });

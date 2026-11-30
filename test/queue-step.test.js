@@ -43,4 +43,11 @@ describe('collectCandidates and holdout draws', () => {
     expect(await pickedWith([draw(held, 'holdout', '2026-09-21')])).toBe(held);
     expect(await pickedWith([draw(held, 'holdout', '2026-09-22')])).toBe(other);
   });
+
+  it('leaves the counterpart of a held-out page to no picker, in both directions', async () => {
+    writeFileSync(join(dir, 'content/de/page-a.md'), '---\nslug: page-a\nalternate: page-b\n---\nbody');
+    expect(await pickedWith([draw('page-a', 'holdout', '2026-11-20')])).toBeUndefined();
+    expect(await pickedWith([draw('page-b', 'holdout', '2026-11-20')])).toBeUndefined();
+    expect(await pickedWith([draw('page-a', 'treated', '2026-11-20')])).toBeDefined();
+  });
 });
