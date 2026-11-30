@@ -110,6 +110,19 @@ describe('state: commitState', () => {
     expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/signals/bing.json']);
   });
 
+  it('treats the index history as state', async () => {
+    write('seo/index-history.jsonl', '{"date":"2026-11-30"}\n');
+    remoteTree({});
+    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/index-history.jsonl']);
+    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'watch', files: ['seo/alerts.json'] })).toEqual([]);
+  });
+
+  it('treats the page history as state', async () => {
+    write('seo/page-history.jsonl', '{"week":"2026-11-22"}\n');
+    remoteTree({});
+    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/page-history.jsonl']);
+  });
+
   it('limits the candidates to `files` when given, and treats the run log and alerts as state', async () => {
     write('seo/keywords.json', '{"a":1}\n');
     write('seo/alerts.json', '{}\n');

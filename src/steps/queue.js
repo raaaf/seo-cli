@@ -4,6 +4,8 @@ import chalk from 'chalk';
 import { defaultLocale } from '../lib/config.js';
 import { format } from '../lib/date.js';
 import { QUEUE_FILE } from '../lib/keywords.js';
+import { loadChanges } from '../lib/changes.js';
+import { isFreshDraw } from '../lib/queue.js';
 import { loadImprovements, slugsInCooldown, parseOverlayKey } from '../lib/improvements.js';
 import { MIN_TARGET_IMPRESSIONS } from '../lib/measure.js';
 import { pickSeasonPage } from '../lib/seasons.js';
@@ -11,6 +13,19 @@ import { pickStalePage } from '../lib/refresh.js';
 import { pickAssessedPage, pickMergePage, pickPrunePage, counterpartPairs } from '../lib/assessed-rewrite.js';
 import { fetchPagePerformance, selectPage, ownQueriesBySlug } from './improve.js';
 import { pickQuestionPage } from '../lib/questions.js';
+
+// Slugs of the holdout draws still inside their window, with their counterparts in both directions: a pick of
+// the counterpart would re-adapt the held-out page. An unreadable ledger is a warning, the run goes on.
+export function heldOutSlugs(cwd, today, warnings, pairs) {
+  try {
+    const held = loadChanges(cwd).draws.filter(d => d.arm === 'holdout' && isFreshDraw(d, today)).map(d => d.slug);
+    const linked = pairs.flatMap(p => (held.includes(p.slug) ? [p.counterpart] : held.includes(p.counterpart) ? [p.slug] : []));
+    return [...held, ...linked.filter(Boolean)];
+  } catch (e) {
+    warnings.push(`Change ledger unreadable for the holdout draws: ${e.message}`);
+    return [];
+  }
+}
 
 /**
  * Gathers the candidates of one `seo run` from every source, each picker asked for one pick (`limit: 1`)
@@ -25,8 +40,9 @@ import { pickQuestionPage } from '../lib/questions.js';
 export async function collectCandidates({ config, cwd = process.cwd(), today = new Date(), catalogDown = false, toGenerate = [], engagement = null, warnings = [], fetchRows = fetchPagePerformance }) {
   const improvements = loadImprovements(cwd);
   const pairs = counterpartPairs(config, cwd);
+  // A held-out page stays untouched for the whole draw window, so no picker takes it or its counterpart.
+  const claimed = heldOutSlugs(cwd, format(today), warnings, pairs);
   const out = [];
-  const claimed = [];
   const counterpartOf = (slug) => pairs.find(p => p.slug === slug)?.counterpart;
   const add = (candidate, ...slugs) => {
     const touches = [...new Set(slugs.filter(Boolean).flatMap(s => [s, counterpartOf(s)]).filter(Boolean))];

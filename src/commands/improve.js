@@ -483,6 +483,12 @@ function markMergeProposed(alertId, cwd) {
  */
 export async function improveCommand(opts = {}, cwd = process.cwd()) {
   const config = opts.config ?? loadConfig(cwd);
+  // A paused site is not rewritten on its own. A named --slug is an explicit owner request and still runs.
+  if (config.paused && !opts.slug) {
+    console.log(chalk.yellow('  paused: true, nothing rewritten'));
+    if (opts.report) writeReport(opts.report, { status: 'idle', prs: [], budget: null, warnings: ['paused: true, nothing rewritten'], errors: [] });
+    return null;
+  }
   if (opts.dryRun) {
     await prepareImprove({ ...opts, config }, cwd);
     return null;

@@ -227,6 +227,32 @@ describe('improveCommand', () => {
     expect(existsSync(join(dir, 'seo/last-run.json'))).toBe(false);
   });
 
+  describe('paused', () => {
+    const PAUSED = { ...CONFIG, paused: true };
+
+    it('rewrites nothing without a slug and writes an idle report', async () => {
+      const report = join(dir, 'report.json');
+
+      expect(await improveCommand({ config: PAUSED, report })).toBeNull();
+
+      expect(selectPage).not.toHaveBeenCalled();
+      expect(improvePage).not.toHaveBeenCalled();
+      expect(complete).not.toHaveBeenCalled();
+      expect(commitState).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(report, 'utf8'))).toMatchObject({ status: 'idle', prs: [], errors: [] });
+    });
+
+    it('still rewrites a named slug', async () => {
+      targetedPage.mockReturnValue({ slug: 'preise', kind: 'targeted', reason: 'targeted rewrite', queries: [], impressions: 0, clicks: 0, bestPosition: 0 });
+      mkdirSync(join(dir, 'content/landing/de'), { recursive: true });
+      writeFileSync(join(dir, 'content/landing/de/preise.md'), '---\nslug: preise\n---\nbody');
+
+      await improveCommand({ config: PAUSED, slug: 'preise' });
+
+      expect(improvePage).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('writes the run log and commits state when the preparation throws, and keeps that error', async () => {
     selectPage.mockImplementation(() => { throw new BudgetExceededError('Anthropic monthly budget exhausted'); });
     commitState.mockResolvedValue([]);

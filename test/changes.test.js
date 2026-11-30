@@ -61,6 +61,14 @@ describe('changes: ledger file', () => {
     writeFileSync(join(dir, 'seo/changes.json'), '{nope');
     expect(() => loadChanges(dir)).toThrow(/changes.json/);
   });
+
+  it('loads a ledger from before the draws as one without draws, and keeps the draws it has', () => {
+    mkdirSync(join(dir, 'seo'));
+    writeFileSync(join(dir, 'seo/changes.json'), JSON.stringify({ version: 1, entries: [{ id: 'a' }], skipped: [] }));
+    expect(loadChanges(dir).draws).toEqual([]);
+    writeFileSync(join(dir, 'seo/changes.json'), JSON.stringify({ version: 1, entries: [], draws: [{ id: 'd' }], skipped: [] }));
+    expect(loadChanges(dir).draws).toEqual([{ id: 'd' }]);
+  });
 });
 
 describe('sitemap resubmit after a hand merge', () => {

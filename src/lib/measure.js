@@ -5,6 +5,7 @@ import { overlayKey, parseOverlayKey } from './improvements.js';
 // No I/O, GSC access lives in steps/measure.js.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+export const NONE = { clicks: 0, impressions: 0, ctr: 0, position: 0 };
 
 // GSC data lags by about three days, a window is only complete after that.
 const GSC_LAG_DAYS = 3;
@@ -157,6 +158,29 @@ export function selectControls(targetImpressions, candidates) {
 }
 
 /**
+ * Control pairs of a rewrite, from the baseline and after pages of one reading window. `pages` and
+ * `others` are Maps url -> metrics (`others` = every URL that is no landing page), `pages` entries also
+ * carry `locale` and `overlay`. Pages touched near the target are no control, overlays are compared
+ * with overlays. With fewer than 12 landing controls the other URLs of the site join them (`fromSite`).
+ */
+export function buildControls({ baselineImpressions, isOverlay, locale, touched, baselinePages, baselineOthers, afterPages, afterOthers }) {
+  const candidates = [...baselinePages]
+    .filter(([url, page]) => page.locale === locale && !touched.has(url) && Boolean(page.overlay) === isOverlay)
+    .map(([url, page]) => ({ key: url, impressions: page.impressions }));
+  let picked = selectControls(baselineImpressions, candidates);
+  let fromSite = false;
+  if (!isOverlay && picked.length < MIN_CONTROLS) {
+    const site = [...baselineOthers].filter(([url]) => !touched.has(url)).map(([url, page]) => ({ key: url, impressions: page.impressions }));
+    const combined = selectControls(baselineImpressions, [...candidates, ...site]);
+    if (combined.some(c => baselineOthers.has(c.key))) { picked = combined; fromSite = true; }
+  }
+  const beforeAll = new Map([...baselinePages, ...baselineOthers]);
+  const afterAll = new Map([...afterPages, ...afterOthers]);
+  const controls = picked.map(c => ({ before: beforeAll.get(c.key), after: afterAll.get(c.key) ?? NONE }));
+  return { controls, fromSite };
+}
+
+/**
  * Verdict for a rewrite, a hint and not a proof: `improve` picks pages with an
  * outlier in the data, so part of any movement afterwards is regression to the
  * mean, hence the strict limits. `target` and every control carry
@@ -182,6 +206,36 @@ export function verdictFor({ target, controls, siteControls = false }) {
   if (r > p90 && effect >= MIN_EFFECT_POSITIVE) verdict = 'positive';
   else if (r < p10 && effect <= MAX_EFFECT_NEGATIVE) verdict = 'negative';
   return { verdict, metric, r, median, p10, p90, controls: controls.length, effect };
+}
+
+/**
+ * Before and after totals of the whole site (landing pages and other URLs) without the pages in
+ * `exclude` (a Set of URLs: touched pages and the target), the comparison base of `rawEffect`.
+ */
+export function siteTotals({ baselinePages, baselineOthers, afterPages, afterOthers, exclude }) {
+  const sum = (...maps) => {
+    const s = { clicks: 0, impressions: 0 };
+    for (const [url, m] of maps.flatMap(map => [...map])) {
+      if (exclude.has(url)) continue;
+      s.clicks += m.clicks;
+      s.impressions += m.impressions;
+    }
+    return s;
+  };
+  return { before: sum(baselinePages, baselineOthers), after: sum(afterPages, afterOthers) };
+}
+
+/**
+ * Raw effect of a rewrite against the whole site, no control selection: `log = ln(r / site_r)` on the
+ * metric `verdictFor` would use. `target` and `site` carry `{ before, after }`. Null below the volume floor.
+ */
+export function rawEffect({ target, site }) {
+  if (target.before.impressions < MIN_TARGET_IMPRESSIONS) return null;
+  const metric = target.before.clicks >= CLICKS_METRIC_FROM ? 'clicks' : 'impressions';
+  const ratio = (p) => (p.after[metric] + 1) / (p.before[metric] + 1);
+  const r = ratio(target);
+  const siteR = ratio(site);
+  return { metric, r, site_r: siteR, log: Math.log(r / siteR) };
 }
 
 /**

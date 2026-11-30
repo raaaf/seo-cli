@@ -175,6 +175,29 @@ describe('watch-step', () => {
   });
 });
 
+describe('watch-step: index history', () => {
+  const historyFile = () => join(dir, 'seo/index-history.jsonl');
+  const rows = () => readFileSync(historyFile(), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+  it('writes a history row from the live entries, with the crawl time of this run', async () => {
+    nextIndex.entries = [{ ...entry('page', OK), verdict: 'PASS', lastCrawlTime: '2026-10-06T08:00:00Z' }, entry('other', GONE)];
+    await go('2026-10-07');
+    expect(rows()).toEqual([expect.objectContaining({ date: '2026-10-07', total: 2, indexed: 1, crawled_not_indexed: 1, last_crawl: '2026-10-06' })]);
+  });
+
+  it('writes no history on a dry run', async () => {
+    await go('2026-10-07', { dryRun: true });
+    expect(existsSync(historyFile())).toBe(false);
+  });
+
+  it('turns a failing history write into a warning', async () => {
+    mkdirSync(join(dir, 'seo/index-history.jsonl'), { recursive: true });
+    const report = await go('2026-10-07');
+    expect(report.errors).toEqual([]);
+    expect(report.warnings.some(w => w.startsWith('Index history not written'))).toBe(true);
+  });
+});
+
 describe('watch-step: diagnosis and resubmit', () => {
   const cleanFetch = async (u) => ({ status: 200, finalUrl: u, headers: {}, html: `<html><body>${'word '.repeat(80)}</body></html>` });
   const realDiagnose = (args) => diagnoseAlerts({ ...args, fetch: cleanFetch });
@@ -259,6 +282,15 @@ describe('watch-step: diagnosis and resubmit', () => {
     nextIndex.error = new Error('invalid_grant');
     await go('2026-10-07', { diagnose });
     expect(diagnose).not.toHaveBeenCalled();
+  });
+
+  it('does not resubmit while the site is paused', async () => {
+    const submit = vi.fn();
+    await go('2026-10-07');
+    nextIndex.entries = [entry('page', GONE)];
+    await watch({ config: { ...CONFIG, paused: true }, cwd: dir, today: '2026-10-08', diagnose: realDiagnose, submit });
+    expect(submit).not.toHaveBeenCalled();
+    expect(alertsFile().open[0].resubmitted_at).toBeUndefined();
   });
 
   it('does not resubmit on a dry run', async () => {
@@ -723,5 +755,138 @@ describe('watch-step: AI crawlers and structured data', () => {
     const report = await go('2026-10-07', { config: DATA, fetchBot: fake() });
     expect(report.structured_data.findings).toEqual([]);
     expect(report.structured_data.recommended).toMatchObject([{ slug: 'page', fields: expect.arrayContaining(['FAQPage']) }]);
+  });
+});
+
+describe('watch-step: page history', () => {
+  const historyFile = () => join(dir, 'seo/page-history.jsonl');
+  const rows = () => readFileSync(historyFile(), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const weeks = () => [...new Set(rows().filter(r => r.page === '_site').map(r => r.week))];
+  const quiet = { measureFn: async () => ({}) };
+
+  it('fills at most 4 missing weeks per run, newest first, with landing page rows and a site row', async () => {
+    await go('2026-11-30', quiet);
+
+    expect(weeks()).toEqual(['2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22']);
+    expect(rows().filter(r => r.week === '2026-11-22').map(r => r.page)).toEqual(['_site', url('page')]);
+    expect(rows().find(r => r.page === '_site').impressions).toBe(1000 + 99999);
+  });
+
+  it('leaves existing weeks untouched and continues with the next missing ones', async () => {
+    await go('2026-11-30', quiet);
+    const first = rows().filter(r => r.week === '2026-11-22');
+    gsc({ current: 5, previous: 5 });
+
+    await go('2026-12-01', quiet);
+
+    expect(weeks()).toHaveLength(8);
+    expect(rows().filter(r => r.week === '2026-11-22')).toEqual(first);
+  });
+
+  it('asks GSC for no history on a dry run or after a failed traffic check', async () => {
+    await go('2026-11-30', { ...quiet, dryRun: true });
+    expect(existsSync(historyFile())).toBe(false);
+
+    queryPageTotals.mockRejectedValue(new Error('GSC 500'));
+    await go('2026-11-30', quiet);
+    expect(existsSync(historyFile())).toBe(false);
+  });
+
+  it('keeps the weeks it got and warns when a later week fails', async () => {
+    let calls = 0;
+    queryPageTotals.mockImplementation(async () => {
+      // The traffic check asks twice first; the history weeks follow, and the third of them fails.
+      calls += 1;
+      if (calls === 5) throw new Error('GSC quota');
+      return [{ url: url('page'), impressions: 10, clicks: 1, position: 5 }];
+    });
+
+    const report = await go('2026-11-30', quiet);
+
+    expect(weeks()).toHaveLength(2);
+    expect(report.warnings).toContain('Page history incomplete: GSC quota');
+  });
+});
+
+describe('watch-step: daily measurement and health alerts', () => {
+  const MERGED = '2026-08-01'; // d28 is due on 2026-09-08, overdue from 2026-09-15
+  const TODAY = '2026-10-20';
+  const ledger = (...slugs) => {
+    mkdirSync(join(dir, 'seo'), { recursive: true });
+    writeFileSync(join(dir, 'seo/changes.json'), JSON.stringify({
+      entries: slugs.map(slug => ({ id: slug, kind: 'new', slug, urls: [url(slug)], pr_url: slug, merged_at: MERGED, baseline: null, readings: { d28: null, d56: null }, revert_candidate: false })),
+    }));
+  };
+  const readings = () => JSON.parse(readFileSync(join(dir, 'seo/changes.json'), 'utf8')).entries[0].readings;
+  const runsLog = (...lines) => {
+    mkdirSync(join(dir, 'seo'), { recursive: true });
+    writeFileSync(join(dir, 'seo/runs.jsonl'), lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+  };
+
+  it('writes the due readings through the real measurement and reports them, with the bounded options', async () => {
+    ledger('page');
+    const { measure } = await import('../src/steps/measure.js');
+    const measureFn = vi.fn((opts) => measure(opts));
+
+    const report = await go(TODAY, { measureFn });
+
+    expect(measureFn).toHaveBeenCalledWith(expect.objectContaining({ rybbit: false, maxReadings: 6, deadlineMs: 120000, today: TODAY }));
+    expect(readings().d28).toMatchObject({ measured_at: TODAY });
+    expect(report.measurement).toMatchObject({ measured: 2 });
+  });
+
+  it('does not measure on a dry run', async () => {
+    const measureFn = vi.fn(async () => ({}));
+    const report = await go(TODAY, { measureFn, dryRun: true });
+    expect(measureFn).not.toHaveBeenCalled();
+    expect(report.measurement).toBeNull();
+  });
+
+  it('does not measure after a failed traffic check', async () => {
+    queryPageTotals.mockRejectedValue(new Error('GSC 500'));
+    const measureFn = vi.fn(async () => ({}));
+    const report = await go(TODAY, { measureFn });
+    expect(measureFn).not.toHaveBeenCalled();
+    expect(report.status).toBe('failed');
+  });
+
+  it('turns a failing measurement into a warning', async () => {
+    const report = await go(TODAY, { measureFn: async () => { throw new Error('boom'); } });
+    expect(report.warnings).toContain('Measurement failed: boom');
+    expect(report.status).toBe('watch_ok');
+  });
+
+  it('opens run_stale from the newest mode run line only, and saves it although the index check failed', async () => {
+    runsLog({ date: '2026-10-01', mode: 'run' }, { date: '2026-10-19', mode: 'improve' });
+    nextIndex.error = new Error('quota');
+
+    const report = await go(TODAY, { measureFn: async () => ({}) });
+
+    expect(report.alerts.opened.map(a => a.id)).toEqual(['run_stale']);
+    expect(alertsFile().open.map(a => a.id)).toEqual(['run_stale']);
+  });
+
+  it('opens measurement_stale for an overdue reading and resolves it once measured', async () => {
+    ledger('page');
+    const first = await go(TODAY, { measureFn: async () => ({}) });
+    expect(first.alerts.opened.map(a => a.id)).toEqual(['measurement_stale']);
+
+    const second = await go('2026-10-21');
+    expect(second.alerts.resolved.map(a => a.id)).toEqual(['measurement_stale']);
+    expect(alertsFile().open).toEqual([]);
+  });
+
+  it('opens measurement_stale below the traffic_drop impressions floor too', async () => {
+    gsc({ current: 50, previous: 50 });
+    ledger('page');
+    const report = await go(TODAY, { measureFn: async () => ({}) });
+    expect(report.alerts.opened.map(a => a.id)).toEqual(['measurement_stale']);
+  });
+
+  it('does not open measurement_stale without any landing impressions', async () => {
+    gsc({ current: 0, previous: 0 });
+    ledger('page');
+    const report = await go(TODAY, { measureFn: async () => ({}) });
+    expect(report.alerts.opened.map(a => a.id)).not.toContain('measurement_stale');
   });
 });

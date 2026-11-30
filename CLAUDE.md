@@ -20,7 +20,8 @@ node bin/seo.js live-check <targets...>  # wait until pages are live (watch.chec
 node bin/seo.js submit-sitemap    # (re)submit <base_url>/sitemap.xml to GSC
 node bin/seo.js indexnow          # push all sitemap URLs to IndexNow (Bing, Yandex, Seznam, Naver)
 node bin/seo.js index-status      # live Google index coverage per sitemap URL, diffed against last week
-node bin/seo.js watch        # daily guard, no LLM: index status + traffic vs seo/alerts.json (--commit pushes alerts + index snapshot only if changed, --report <path>, --dry-run)
+node bin/seo.js watch        # daily guard, no LLM: index status + traffic vs seo/alerts.json (measures up to 6 due readings and fills the page history; --commit pushes alerts + index snapshot + index history + change ledger + page history only if changed, --report <path>, --dry-run)
+node bin/seo.js index-history --backfill [--commit]  # rebuild past seo/index-history.jsonl rows from git (full local clone only)
 node bin/seo.js conversational    # group GSC queries into AI-Mode artefacts, tracker probes and real questions
 ```
 
@@ -65,13 +66,15 @@ Short pointers; the full wording lives in the nested file named after each rule.
 | `seo/rankings/YYYY-WW.csv` | Weekly ranking snapshots | gitignore |
 | `seo/improvements.json` | Which pages were rewritten when, with the queries that drove it, `pr_url`, `merged_at`, `held` (`closed_at` when the owner closed the draft: it stays, the cooldown counts from that day, it is no open PR), `snippet`, `faq`, `merge`/`prune`/`into`, `queue` (the prediction) | state commit to main |
 | `seo/queue.json` | The queue of the last `seo run`: `type`, `slug`, `source`, `status`, `reason` per entry, no scores (those are in `report.queue`) | state commit to main |
-| `seo/changes.json` | Change ledger: one entry per merged seo PR (`kind` new/rewrite/snippet/faq/revert, `urls`, `merged_at`, `baseline`, readings `d28`/`d56`, `revert_candidate`, `revert`) | state commit to main |
+| `seo/changes.json` | Change ledger: one entry per merged seo PR (`kind` new/rewrite/snippet/faq/revert, `urls`, `merged_at`, `baseline`, readings `d28`/`d56`, `revert_candidate`, `revert`; `draws`: `{ id, arm: treated|holdout, key, slug, type, urls, drawn_at, baseline, readings: { d28 } }` of the pooled comparison) | state commit to main |
 | `seo/index-status.json` | Last week's Google index coverage per sitemap URL, for the weekly diff | state commit to main |
+| `seo/index-history.jsonl` | Index counts over time: a row when a count changed plus a weekly heartbeat, from the live inspection in `seo watch` (`summarize`/`appendHistory` in `src/lib/index-history.js`). Crawl recency (`last_crawl`, `crawled_30d`) lives here, because `index-status.json` freezes `lastCrawlTime` while a verdict is unchanged. Rows with unchecked URLs are skipped. Read by `seo dashboard` | state commit to main |
 | `seo/budget.json` | SerpAPI searches, Anthropic API spend and subscription usage of the month | state commit to main |
 | `seo/signals/bing.json` | Bing query cache (7 days, `queries:<site>`), only with `bing.enabled` | state commit to main |
 | `seo/signals/rybbit.json` | Rybbit raw answer cache (7 days, `<site>:<endDate>:<kind>:<startDate>`), only with `rybbit.enabled` | state commit to main |
 | `seo/signals/serp.json` | SERP signal cache (30 days) with AI Overview and other SERP features per keyword | state commit to main |
-| `seo/alerts.json` | Watcher state: open alerts (with `diagnosis`, `resubmitted_at`, `assessment` on index alerts), `known_indexed`, traffic hysteresis, `deploy_pending` (only with `watch.check_deploy`), failure counter, `last_resubmit` | state commit to main |
+| `seo/page-history.jsonl` | Weekly clicks, impressions and position per landing page plus a `_site` row (`src/lib/page-history.js`), up to 4 missing weeks per `seo watch` run out of the last 70; the dashboard's 28-day line and page movers read it | state commit to main |
+| `seo/alerts.json` | Watcher state: open alerts (with `diagnosis`, `resubmitted_at`, `assessment` on index alerts; health alerts `run_stale` and `measurement_stale`), `known_indexed`, traffic hysteresis, `deploy_pending` (only with `watch.check_deploy`), failure counter, `last_resubmit` | state commit to main |
 | `seo/last-run.json` / `seo/runs.jsonl` | Last run report and the last 52 run summaries (`seo run`, `seo improve`) | state commit to main |
 
 ## .env loading order

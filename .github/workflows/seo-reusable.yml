@@ -133,6 +133,17 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           SEO_NOTIFY_WEBHOOK: ${{ format('op://{0}/seo-cli/SEO_NOTIFY_WEBHOOK', inputs.op_vault) }}
 
+      # Heartbeat ping key of the self-hosted Healthchecks, run and watch mode. Non-fatal: without it the heartbeat is skipped.
+      - name: Load heartbeat key from 1Password
+        if: env.HAVE_OP_TOKEN == 'true'
+        continue-on-error: true
+        uses: 1password/load-secrets-action@v4
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          HC_PING_KEY: ${{ format('op://{0}/seo-cli/HC_PING_KEY', inputs.op_vault) }}
+
       - name: Load Claude Code token from 1Password
         if: inputs.mode != 'watch' && env.HAVE_OP_TOKEN == 'true'
         continue-on-error: true
@@ -251,6 +262,7 @@ jobs:
       # must not fail the run). In watch mode it is the job and its report feeds
       # the notify step. Needs no LLM or SerpAPI key.
       - name: Watch (index status and traffic)
+        id: watch
         if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -265,6 +277,27 @@ jobs:
             if [ "$MODE" = "watch" ]; then exit 1; fi
             echo "::warning::seo watch failed (non-fatal)"
             echo "seo watch failed" >> "$RUNNER_TEMP/seo-warnings.txt"
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Heartbeat: one ping a day per project, the check is created on the first ping. A missing ping is
+      # what tells the owner the trigger or the watcher is dead. Never fails the job, never prints the key.
+      - name: Heartbeat (Healthchecks)
+        if: always()
+        env:
+          WATCH_FAILED: ${{ steps.watch.outcome == 'failure' || steps.watch.outputs.failed == 'true' }}
+        run: |
+          if [ -z "${HC_PING_KEY:-}" ]; then
+            echo "No heartbeat key configured, heartbeat skipped."
+            exit 0
+          fi
+          PROJECT=$(sed -n 's/^project:[[:space:]]*//p' seo.config.yaml 2>/dev/null | head -n 1 | tr -d "\"'\r")
+          if [ -z "$PROJECT" ]; then PROJECT="${GITHUB_REPOSITORY##*/}"; fi
+          SLUG="seo-watch-$(printf '%s' "$PROJECT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-')"
+          URL="https://hc.rafaelalex.synology.me/ping/${HC_PING_KEY}/${SLUG}"
+          if [ "$WATCH_FAILED" = "true" ]; then URL="${URL}/fail"; fi
+          if ! curl -fsS -m 10 --retry 3 -o /dev/null "${URL}?create=1"; then
+            echo "::warning::Heartbeat ping failed (non-fatal)."
           fi
 
       # One pass per PR from the run report. The state files are already on main
@@ -584,6 +617,7 @@ jobs:
               assessments: ($report.assessments // []),
               assessments_waiting: ($report.assessments_waiting // []),
               rybbit: ($report.rybbit // null),
+              measurement: ($report.measurement // null),
               warnings: (($report.warnings // []) + $extra),
               errors: ($report.errors // [])}' \
             | curl -sS --fail -X POST -H 'Content-Type: application/json' -d @- "$NOTIFY_WEBHOOK" \

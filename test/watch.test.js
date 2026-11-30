@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../src/lib/gsc.js', () => ({ getAuth: vi.fn(), rethrowWithAuthHint: (e) => { throw e; } }));
 
-const { trafficWindows, trafficChange, deindexedUrls, evaluateWatch, emptyAlerts, formatAlertDetail } = await import('../src/lib/watch.js');
+const { trafficWindows, trafficChange, deindexedUrls, evaluateWatch, evaluateHealth, overdueReadings, emptyAlerts, formatAlertDetail } = await import('../src/lib/watch.js');
 
 const IDX = (url, coverageState) => ({ url, coverageState });
 const OK = 'Submitted and indexed';
@@ -465,6 +465,73 @@ describe('watch: structured data alert', () => {
     const open = opened();
     expect(JSON.stringify(day(open, [bad('a')], '2026-10-09').state)).toBe(JSON.stringify(open));
     expect(run(open, { structuredData: { disabled: true } }).resolved).toMatchObject([{ id: 'structured_data', reason: 'structured_data_disabled' }]);
+  });
+});
+
+describe('watch: health alerts', () => {
+  const health = (state, over, today = '2026-10-20') => evaluateHealth(state, { lastRunDate: '2026-10-15', hasImpressions: true, ...over }, today);
+  const ids = (list) => list.map(a => a.id);
+  const OLD_RUN = '2026-10-10';
+
+  it('opens run_stale when the newest run is more than 9 days old, and not at exactly 9', () => {
+    expect(ids(health(emptyAlerts(), { lastRunDate: OLD_RUN }, '2026-10-19').opened)).toEqual([]);
+    const stale = health(emptyAlerts(), { lastRunDate: OLD_RUN }, '2026-10-20');
+    expect(ids(stale.opened)).toEqual(['run_stale']);
+    expect(ids(health(stale.state, { lastRunDate: OLD_RUN }, '2026-10-21').opened)).toEqual([]);
+  });
+
+  it('resolves run_stale after a fresh run, and when the site is paused', () => {
+    const stale = health(emptyAlerts(), { lastRunDate: OLD_RUN }).state;
+    expect(ids(health(stale, { lastRunDate: '2026-10-19' }).resolved)).toEqual(['run_stale']);
+    expect(ids(health(stale, { paused: true }).resolved)).toEqual(['run_stale']);
+  });
+
+  it('opens no run_stale for a paused site or without any run line', () => {
+    expect(health(emptyAlerts(), { paused: true }).opened).toEqual([]);
+    expect(health(emptyAlerts(), { lastRunDate: null }).opened).toEqual([]);
+  });
+
+  it('opens measurement_stale when the traffic check saw impressions and a due reading is empty', () => {
+    const r = health(emptyAlerts(), { overdue: ['a d28'] });
+    expect(ids(r.opened)).toEqual(['measurement_stale']);
+    expect(r.state.open.find(a => a.id === 'measurement_stale').detail).toContain('a d28');
+  });
+
+  it('opens measurement_stale for an overdue draw reading', () => {
+    const overdue = overdueReadings([{ slug: 'p', arm: 'treated', drawn_at: '2026-08-01', readings: { d28: null } }], '2026-09-15');
+    expect(ids(health(emptyAlerts(), { overdue }).opened)).toEqual(['measurement_stale']);
+  });
+
+  it('opens no measurement_stale for a site without impressions or without overdue readings', () => {
+    expect(health(emptyAlerts(), { hasImpressions: false, overdue: ['a d28'] }).opened).toEqual([]);
+    expect(health(emptyAlerts(), { overdue: [] }).opened).toEqual([]);
+  });
+
+  it('resolves measurement_stale once nothing is overdue, or the site has no impressions anymore', () => {
+    const open = health(emptyAlerts(), { overdue: ['a d28'] }).state;
+    expect(ids(health(open, { overdue: [] }).resolved)).toEqual(['measurement_stale']);
+    expect(ids(health(open, { hasImpressions: false, overdue: ['a d28'] }).resolved)).toEqual(['measurement_stale']);
+  });
+
+  it('leaves measurement_stale as it is while the traffic check failed', () => {
+    const open = health(emptyAlerts(), { overdue: ['a d28'] }).state;
+    const failed = health(open, { hasImpressions: null, overdue: [] });
+    expect(failed.resolved).toEqual([]);
+    expect(ids(failed.state.open)).toContain('measurement_stale');
+  });
+
+  it('counts a reading as overdue 7 days after it fell due, not before, and skips filled and unmapped entries', () => {
+    const entry = (over = {}) => ({ slug: 'a', merged_at: '2026-08-01', readings: { d28: null, d56: null }, ...over });
+    // d28 window ends 2026-09-05, due on 09-08 (3 days of GSC lag), overdue from 09-15.
+    expect(overdueReadings([entry()], '2026-09-14')).toEqual([]);
+    expect(overdueReadings([entry()], '2026-09-15')).toEqual(['a d28']);
+    expect(overdueReadings([entry({ readings: { d28: { verdict: 'neutral' }, d56: null } })], '2026-09-15')).toEqual([]);
+    expect(overdueReadings([entry({ unmapped: true })], '2026-09-15')).toEqual([]);
+    // A draw is read once, after 28 days, and has no d56.
+    const draw = (over = {}) => ({ slug: 'p', arm: 'holdout', drawn_at: '2026-08-01', readings: { d28: null }, ...over });
+    expect(overdueReadings([draw()], '2026-09-14')).toEqual([]);
+    expect(overdueReadings([draw()], '2026-09-15')).toEqual(['p d28']);
+    expect(overdueReadings([draw({ readings: { d28: { raw: null } } })], '2026-12-01')).toEqual([]);
   });
 });
 

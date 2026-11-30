@@ -10,10 +10,16 @@ import { listRecentlyMergedSeoPRs } from '../lib/github.js';
 import { parseOverlayKey } from '../lib/improvements.js';
 import { overlayFilePath, overlayKeyOfFile, parseOverlay } from './overlay.js';
 import { loadIndexStatus } from '../lib/index-status.js';
+import { appendHistory, summarize } from '../lib/index-history.js';
 import { checkIndexStatus } from './index-check.js';
 import { diagnoseAlerts, submitFixes } from './diagnose.js';
 import { siteUrl, knowsSite, getUserSites, getCrawlIssues, getUrlInfo, isCrawled, normalizeUrl } from '../lib/bing.js';
-import { loadAlerts, saveAlerts, trafficWindows, trafficChange, evaluateWatch } from '../lib/watch.js';
+import { loadAlerts, saveAlerts, trafficWindows, trafficChange, evaluateWatch, evaluateHealth, overdueReadings } from '../lib/watch.js';
+import { loadChanges } from '../lib/changes.js';
+import { RUNS_LOG_FILE } from '../lib/runlog.js';
+import { measure } from './measure.js';
+import { landingSlugs } from '../lib/signals/rybbit.js';
+import { loadPageHistory, savePageHistory, missingWeeks, weekWindow, weekRows } from '../lib/page-history.js';
 import { AI_BOTS, BROWSER_UA, botUserAgent, robotsRules, robotsAccess, liveVerdict, liveSummary } from '../lib/ai-crawlers.js';
 import { pageCheck } from '../lib/structured-data.js';
 import { SITEMAP_CODES, urlKey } from '../lib/onpage.js';
@@ -356,9 +362,10 @@ async function checkBing({ config, today, entries, state, warnings, api }) {
   }
 }
 
-// Sitemap and IndexNow once for all alerts whose live fetch is clean, at most every 7 days.
+// Sitemap and IndexNow once for all alerts whose live fetch is clean, at most every 7 days. Not while the site is paused.
 // Throws before anything is set, so a failed submit is tried again next run.
 async function resubmitClean(state, { config, today, submit }) {
+  if (config.paused) return [];
   const due = state.open.filter(a => a.diagnosis?.cause === 'clean' && !a.resubmitted_at);
   if (!due.length || (state.last_resubmit && state.last_resubmit > addDays(today, -RESUBMIT_EVERY_DAYS))) return [];
   await submit({ config, urls: [...new Set(due.flatMap(a => a.diagnosis.urls.map(u => u.url)))] });
@@ -375,6 +382,49 @@ function resetResubmitOnTechnical(alerts, causeBefore) {
   }
 }
 
+// The daily measurement is bounded: a few readings, two minutes; the rest waits for the next day.
+const MEASURE_MAX_READINGS = 6;
+const MEASURE_DEADLINE_MS = 120_000;
+
+// A few missing weeks of page history per run, so the first run does not hit GSC 70 times.
+const HISTORY_WEEKS_PER_RUN = 4;
+
+// Fills the missing complete weeks of `seo/page-history.jsonl` (newest first), keeps what the first weeks
+// of a failing run already got, and warns about the rest.
+async function fillPageHistory({ config, cwd, today, warnings }) {
+  const rows = loadPageHistory(cwd, warnings);
+  const weeks = missingWeeks(rows, today, HISTORY_WEEKS_PER_RUN);
+  if (!weeks.length) return;
+  const slugsByLocale = landingSlugs(config, cwd);
+  const isLanding = (url) => {
+    const page = urlToSlug(url, config, slugsByLocale);
+    return page !== null && !page.overlay;
+  };
+  try {
+    for (const week of weeks) {
+      const gsc = await queryPageTotals(config.gsc_property, { ...weekWindow(week), pageFilter: config.base_url || null });
+      rows.push(...weekRows(week, gsc, isLanding));
+    }
+  } catch (e) {
+    warnings.push(`Page history incomplete: ${e.message}`);
+  }
+  savePageHistory(rows, cwd);
+}
+
+// Date of the newest `mode: run` line of the run log, null without a file or such a line. Unreadable lines are skipped.
+function lastRunDate(cwd) {
+  const path = join(cwd, RUNS_LOG_FILE);
+  if (!existsSync(path)) return null;
+  const dates = [];
+  for (const line of readFileSync(path, 'utf8').split('\n').filter(Boolean)) {
+    try {
+      const run = JSON.parse(line);
+      if (run.mode === 'run' && run.date) dates.push(run.date);
+    } catch { /* a damaged line is not a run */ }
+  }
+  return dates.sort().at(-1) ?? null;
+}
+
 /**
  * The daily watcher, no LLM: index status plus landing page traffic against
  * `seo/alerts.json`. A failing check (GSC or auth error) is no alert on its own,
@@ -383,7 +433,7 @@ function resetResubmitOnTechnical(alerts, causeBefore) {
  * report: `status` is `failed`, `alert` (something opened), `resolved` (only
  * resolutions) or `watch_ok`.
  */
-export async function watch({ config, cwd = process.cwd(), dryRun = false, today = format(new Date()), diagnose = diagnoseAlerts, submit = submitFixes, fetchPage = fetchLive, listPRs = listRecentlyMergedSeoPRs, now = Date.now(), bingApi = { getUserSites, getCrawlIssues, getUrlInfo, isCrawled }, fetchBot = fetchAsBot, crawlDeadlineMs = CRAWL_DEADLINE_MS }) {
+export async function watch({ config, cwd = process.cwd(), dryRun = false, today = format(new Date()), diagnose = diagnoseAlerts, submit = submitFixes, fetchPage = fetchLive, listPRs = listRecentlyMergedSeoPRs, now = Date.now(), bingApi = { getUserSites, getCrawlIssues, getUrlInfo, isCrawled }, fetchBot = fetchAsBot, crawlDeadlineMs = CRAWL_DEADLINE_MS, measureFn = measure }) {
   const warnings = [];
   const state = loadAlerts(cwd, warnings);
 
@@ -393,6 +443,13 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
     const checked = await checkIndexStatus(config, cwd, { dryRun });
     // A dry run saved nothing, so the file would still hold the previous snapshot.
     entries = dryRun ? checked.current : loadIndexStatus(cwd).entries;
+    if (!dryRun) {
+      try {
+        appendHistory(cwd, summarize(checked.current, today));
+      } catch (e) {
+        warnings.push(`Index history not written: ${e.message}`);
+      }
+    }
   } catch (e) {
     errors.push(`Index check failed: ${e.message}`);
   }
@@ -427,6 +484,26 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
   // Saved before the slow part, so a hanging fetch cannot lose the alerts.
   if (!dryRun) saveAlerts(next, cwd);
 
+  // Daily measurement of the readings that fell due: a few, GSC only (Rybbit waits for the weekly run).
+  // Never on a dry run (it would write the ledger) and not after a failed traffic check (GSC is unwell).
+  let measurement = null;
+  if (!dryRun && traffic) {
+    try {
+      measurement = await measureFn({ config, cwd, warnings, today, rybbit: false, maxReadings: MEASURE_MAX_READINGS, deadlineMs: MEASURE_DEADLINE_MS });
+    } catch (e) {
+      warnings.push(`Measurement failed: ${e.message}`);
+    }
+  }
+
+  // Weekly page history, same conditions: GSC is only asked when the traffic check worked.
+  if (!dryRun && traffic) {
+    try {
+      await fillPageHistory({ config, cwd, today, warnings });
+    } catch (e) {
+      warnings.push(`Page history failed: ${e.message}`);
+    }
+  }
+
   // Diagnosis problems are warnings, never errors: the alerts stand without them.
   const guarded = async (label, fn) => {
     try {
@@ -447,10 +524,24 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
     if (!dryRun) saveAlerts(next, cwd);
   }
 
+  // Health alerts after the measurement, saved also when the index check failed.
+  let health = { state: next, opened: [], resolved: [] };
+  try {
+    const hasImpressions = traffic ? traffic.current + traffic.previous > 0 : null;
+    const ledger = hasImpressions ? loadChanges(cwd) : null;
+    const overdue = ledger ? overdueReadings([...ledger.entries, ...ledger.draws], today) : [];
+    health = evaluateHealth(next, { paused: Boolean(config.paused), lastRunDate: lastRunDate(cwd), hasImpressions, overdue }, today);
+  } catch (e) {
+    warnings.push(`Health check failed: ${e.message}`);
+  }
+  if (!dryRun) saveAlerts(health.state, cwd);
+  const allOpened = [...opened, ...health.opened];
+  const allResolved = [...resolved, ...health.resolved];
+
   // A failed check is the loudest outcome: the report says so even when alerts opened too.
-  const status = errors.length ? 'failed' : opened.length || updated.length ? 'alert' : resolved.length ? 'resolved' : 'watch_ok';
+  const status = errors.length ? 'failed' : allOpened.length || updated.length ? 'alert' : allResolved.length ? 'resolved' : 'watch_ok';
   return {
-    status, mode: 'watch', prs: [], site: siteInfo(config), alerts: { opened, updated, resolved, resubmitted }, open_alerts: next.open,
-    traffic: traffic && { status: traffic.status, drop: traffic.drop }, ...crawl.report, warnings, errors,
+    status, mode: 'watch', prs: [], site: siteInfo(config), alerts: { opened: allOpened, updated, resolved: allResolved, resubmitted }, open_alerts: health.state.open,
+    traffic: traffic && { status: traffic.status, drop: traffic.drop }, measurement, ...crawl.report, warnings, errors,
   };
 }

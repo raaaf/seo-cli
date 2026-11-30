@@ -97,7 +97,9 @@ export const DEFAULTS = {
   max_new_pages_per_month: 4,
   // PRs one `seo run` opens at most, reverts included (one slot stays free for page work).
   max_prs_per_run: 4,
-  // true: only reverts run, everything else is blocked in the queue (a manual stop for a bad week).
+  // true: a stop that costs nothing. Only reverts run: the queue blocks every candidate, and `seo run` skips
+  // assessment and discovery, `seo watch` skips the resubmit, an untargeted `seo improve` does nothing.
+  // A named `--slug` rewrite still runs.
   paused: false,
   min_impressions: 5,
   counterpart_locale: null,

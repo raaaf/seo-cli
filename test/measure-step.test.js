@@ -194,6 +194,177 @@ describe('measure-step: rewrites', () => {
   });
 });
 
+describe('measure-step: raw effect', () => {
+  // The site base excludes the target: 14 controls, 1000 before each, 1000 + i * 8 after.
+  const SITE_R = (14 * 1000 + 8 * 91 + 1) / (14 * 1000 + 1);
+
+  it('stores the raw effect against the rest of the site on positive and neutral readings', async () => {
+    seed(entry());
+    mockGsc({
+      baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') },
+      d28: { [url('target')]: [3000], ...controlsAt(1000, 'after') },
+      d56: { [url('target')]: [1050], ...controlsAt(1000, 'after') },
+    });
+
+    await run();
+
+    const { d28, d56 } = loadChanges(dir).entries[0].readings;
+    expect(d28.verdict).toBe('positive');
+    expect(d28.raw).toMatchObject({ metric: 'impressions' });
+    expect(d28.raw.site_r).toBeCloseTo(SITE_R);
+    expect(d28.raw.log).toBeCloseTo(Math.log((3001 / 1001) / SITE_R));
+    expect(d56.verdict).toBe('neutral');
+    expect(d56.raw.log).toBeCloseTo(Math.log((1051 / 1001) / SITE_R));
+  });
+
+  it('leaves pages touched near the target out of the site base', async () => {
+    seed(entry(), entry({ id: 'pr9', slug: 'other', urls: [url('other')], pr_url: 'pr9', merged_at: '2026-08-05' }));
+    mockGsc({
+      baseline: { [url('target')]: [1000], [url('other')]: [900000], ...controlsAt(1000, 'baseline') },
+      d28: { [url('target')]: [3000], [url('other')]: [1], ...controlsAt(1000, 'after') },
+    });
+
+    await run({ today: '2026-09-15' });
+
+    expect(loadChanges(dir).entries[0].readings.d28.raw.site_r).toBeCloseTo(SITE_R);
+  });
+
+  it('stores a raw effect on a reading without a verdict because of the controls or the spread', async () => {
+    seed(entry());
+    mockGsc({
+      baseline: { [url('target')]: [1000], ...Object.fromEntries(CONTROLS.slice(0, 5).map(s => [url(s), [1000]])) },
+      d28: { [url('target')]: [1500], ...Object.fromEntries(CONTROLS.slice(0, 5).map(s => [url(s), [1000]])) },
+    });
+    await run({ today: '2026-09-15' });
+    const control = loadChanges(dir).entries[0].readings.d28;
+    expect(control).toMatchObject({ verdict: 'insufficient_data', reason: 'control' });
+    expect(control.raw.log).toBeCloseTo(Math.log(1501 / 1001));
+
+    seed(entry());
+    const wild = (stage) => Object.fromEntries(CONTROLS.map((s, i) => [url(s), [stage === 'baseline' ? 1000 : i % 2 ? 10000 : 100]]));
+    mockGsc({ baseline: { [url('target')]: [1000], ...wild('baseline') }, d28: { [url('target')]: [1500], ...wild('after') } });
+    await run({ today: '2026-09-15' });
+    const dispersion = loadChanges(dir).entries[0].readings.d28;
+    expect(dispersion).toMatchObject({ verdict: 'insufficient_data', reason: 'dispersion' });
+    expect(dispersion.raw).not.toBeNull();
+  });
+
+  it('stores null under the volume floor', async () => {
+    seed(entry());
+    mockGsc({
+      baseline: { [url('target')]: [50], ...controlsAt(1000, 'baseline') },
+      d28: { [url('target')]: [500], ...controlsAt(1000, 'after') },
+    });
+
+    await run({ today: '2026-09-15' });
+
+    const reading = loadChanges(dir).entries[0].readings.d28;
+    expect(reading).toMatchObject({ verdict: 'insufficient_data', reason: 'volume' });
+    expect(reading.raw).toBeNull();
+  });
+
+  it('adds none on overlap, missing and new pages', async () => {
+    seed(entry(), entry({ id: 'pr2', urls: [url('target')], pr_url: 'pr2', merged_at: '2026-08-10' }));
+    await run({ today: '2026-09-20' });
+    expect('raw' in loadChanges(dir).entries[0].readings.d28).toBe(false);
+
+    seed(entry());
+    mockGsc({ baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') }, d28: { ...controlsAt(1000, 'after') } });
+    await run({ today: '2026-09-15' });
+    expect('raw' in loadChanges(dir).entries[0].readings.d28).toBe(false);
+
+    seed(entry({ id: 'pr3', kind: 'new', slug: 'fresh', urls: [url('fresh')], pr_url: 'pr3' }));
+    mockGsc({ d28: { [url('fresh')]: [100], [url('control-0')]: [5000] } });
+    await run({ today: '2026-09-15' });
+    expect('raw' in loadChanges(dir).entries[0].readings.d28).toBe(false);
+  });
+});
+
+describe('measure-step: draws', () => {
+  const draw = (over = {}) => ({
+    id: 'draw:target:rewrite:2026-08-01', arm: 'treated', key: 'rewrite:gsc', slug: 'target', type: 'rewrite', urls: [url('target')],
+    drawn_at: MERGED, baseline: null, readings: { d28: null }, ...over,
+  });
+  const seedDraws = (draws, entries = []) => saveChanges({ entries, draws }, dir);
+  const readingOf = () => loadChanges(dir).draws[0].readings.d28;
+  const usual = () => mockGsc({
+    baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') },
+    d28: { [url('target')]: [3000], ...controlsAt(1000, 'after') },
+  });
+  const ownPr = (over = {}) => entry({ merged_at: '2026-08-03', predicted: { type: 'rewrite' }, ...over });
+
+  it('reads the raw effect only, d28 only, no verdict, the same for both arms', async () => {
+    usual();
+    seedDraws([draw()]);
+    await run();
+    const treated = readingOf();
+    seedDraws([draw({ arm: 'holdout' })]);
+    await run();
+
+    expect(readingOf()).toEqual(treated);
+    expect(treated).toMatchObject({ measured_at: TODAY, window: W.d28, raw: { metric: 'impressions' } });
+    expect(treated.raw.log).toBeGreaterThan(0.5);
+    expect(treated).not.toHaveProperty('verdict');
+    expect(loadChanges(dir).draws[0].readings).not.toHaveProperty('d56');
+  });
+
+  it('does not count the own PR of a treated draw as overlap, but a second change of the page', async () => {
+    usual();
+    seedDraws([draw()], [ownPr()]);
+    await run();
+    expect(readingOf().raw).not.toBeNull();
+
+    seedDraws([draw()], [ownPr(), ownPr({ id: 'pr2', pr_url: 'pr2', merged_at: '2026-08-10', predicted: { type: 'faq' } })]);
+    await run();
+    expect(readingOf()).toMatchObject({ raw: null, reason: 'overlap' });
+  });
+
+  it('drops a holdout draw whose page was changed in the window, even by a PR of the same type', async () => {
+    usual();
+    seedDraws([draw({ arm: 'holdout' })], [ownPr()]);
+
+    await run();
+
+    expect(readingOf()).toMatchObject({ raw: null, reason: 'overlap' });
+  });
+
+  it('reads the floor of a quarter for a page that had traffic and has no row after, in both arms', async () => {
+    mockGsc({ baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') }, d28: controlsAt(1000, 'after') });
+    for (const arm of ['treated', 'holdout']) {
+      seedDraws([draw({ arm })]);
+      await run();
+      expect(readingOf().raw).toEqual({ log: -Math.log(4), missing: true });
+    }
+  });
+
+  it('reads no raw effect below the volume floor', async () => {
+    mockGsc({ baseline: { [url('target')]: [60], ...controlsAt(1000, 'baseline') }, d28: { [url('target')]: [900], ...controlsAt(1000, 'after') } });
+    seedDraws([draw()]);
+
+    await run();
+
+    expect(readingOf()).toMatchObject({ raw: null, reason: 'volume' });
+  });
+
+  it('cuts entries and draws alike by due date: the earlier one is measured with maxReadings 1', async () => {
+    usual();
+    const later = '2026-08-10';
+    seedDraws([draw()], [entry({ id: 'pr7', slug: 'other', urls: [url('other')], merged_at: later })]);
+    await run({ maxReadings: 1 });
+    expect(loadChanges(dir).draws[0].readings.d28).not.toBeNull();
+    expect(loadChanges(dir).entries[0].readings.d28).toBeNull();
+
+    mockGsc({
+      baseline: { [url('other')]: [1000], ...controlsAt(1000, 'baseline') },
+      d28: { [url('other')]: [3000], ...controlsAt(1000, 'after') },
+    });
+    seedDraws([draw({ drawn_at: later })], [entry({ id: 'pr7', slug: 'other', urls: [url('other')] })]);
+    await run({ maxReadings: 1 });
+    expect(loadChanges(dir).draws[0].readings.d28).toBeNull();
+    expect(loadChanges(dir).entries[0].readings.d28).not.toBeNull();
+  });
+});
+
 describe('measure-step: new pages', () => {
   it('stores absolute values summed over all urls, without a verdict', async () => {
     seed(entry({ id: 'pr3', kind: 'new', slug: 'fresh', urls: [url('fresh'), url('en/fresh-en')], pr_url: 'pr3' }));
@@ -471,6 +642,108 @@ describe('control fallback to the other URLs of the site', () => {
     await run();
 
     expect(loadChanges(dir).entries[0]).toMatchObject({ revert_candidate: false, readings: { d56: { verdict: 'negative', controls_source: 'site' } } });
+  });
+});
+
+describe('measure-step: bounded daily run', () => {
+  const RYBBIT = { enabled: true, url: 'https://t.example.org', site_id: 3, macro_goal: 'Signup', micro_goals: [] };
+  const twoReadings = () => {
+    seed(entry());
+    mockGsc({
+      baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') },
+      d28: { [url('target')]: [3000], ...controlsAt(1000, 'after') },
+      d56: { [url('target')]: [1050], ...controlsAt(1000, 'after') },
+    });
+  };
+
+  it('stops at maxReadings and leaves the rest for the next run', async () => {
+    twoReadings();
+
+    const report = await run({ maxReadings: 1 });
+
+    const { readings } = loadChanges(dir).entries[0];
+    expect(readings.d28).toMatchObject({ verdict: 'positive' });
+    expect(readings.d56).toBeNull();
+    expect(report).toMatchObject({ due: 1, measured: 1 });
+
+    await run({ maxReadings: 1 });
+    expect(loadChanges(dir).entries[0].readings.d56).toMatchObject({ verdict: 'neutral' });
+  });
+
+  it('measures nothing once the deadline has passed', async () => {
+    twoReadings();
+
+    const report = await run({ deadlineMs: 0 });
+
+    expect(loadChanges(dir).entries[0].readings).toEqual({ d28: null, d56: null });
+    expect(report.measured).toBe(0);
+    expect(queryPageTotals).not.toHaveBeenCalled();
+  });
+
+  it('with rybbit false stores null and neither calls Rybbit nor warns about it', async () => {
+    process.env.RYBBIT_API_KEY = 'k';
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    twoReadings();
+
+    await run({ config: { ...CONFIG, rybbit: RYBBIT }, rybbit: false });
+
+    const { readings } = loadChanges(dir).entries[0];
+    expect(readings.d28.rybbit).toBeNull();
+    expect(readings.d56.rybbit).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(warnings).toEqual([]);
+    delete process.env.RYBBIT_API_KEY;
+    vi.unstubAllGlobals();
+  });
+
+  it('adds no rybbit field with rybbit false when the project has no Rybbit', async () => {
+    twoReadings();
+    await run({ rybbit: false });
+    expect(loadChanges(dir).entries[0].readings.d28).not.toHaveProperty('rybbit');
+  });
+});
+
+describe('measure-step: index outcome', () => {
+  const base = { date: '2026-07-30', indexed: false };
+  const fresh = (over = {}) => entry({ id: 'pr3', kind: 'new', slug: 'fresh', urls: [url('fresh')], pr_url: 'pr3', ...over });
+  const snapshot = (...entries) => {
+    mkdirSync(join(dir, 'seo'), { recursive: true });
+    writeFileSync(join(dir, 'seo/index-status.json'), JSON.stringify({ version: 1, entries }));
+  };
+  const d28 = () => loadChanges(dir).entries[0].readings.d28;
+
+  it('puts the current index state on the reading of an entry with an index base', async () => {
+    seed(fresh({ index_base: base }));
+    snapshot({ url: url('fresh'), verdict: 'PASS', coverageState: 'Submitted and indexed' });
+    mockGsc({ d28: { [url('fresh')]: [10] } });
+
+    await run({ today: '2026-09-15' });
+
+    expect(d28().index).toEqual({ indexed: true });
+  });
+
+  it('reports not indexed while the snapshot says so, and null when it does not know the page', async () => {
+    seed(fresh({ index_base: base }));
+    snapshot({ url: url('fresh'), verdict: 'FAIL', coverageState: 'Crawled - currently not indexed' });
+    mockGsc({ d28: { [url('fresh')]: [10] } });
+    await run({ today: '2026-09-15' });
+    expect(d28().index).toEqual({ indexed: false });
+
+    seed(fresh({ index_base: base }));
+    snapshot({ url: url('other'), verdict: 'PASS' });
+    await run({ today: '2026-09-15' });
+    expect(d28().index).toBeNull();
+  });
+
+  it('leaves the reading of an entry without an index base as it was', async () => {
+    seed(fresh());
+    snapshot({ url: url('fresh'), verdict: 'PASS' });
+    mockGsc({ d28: { [url('fresh')]: [10] } });
+
+    await run({ today: '2026-09-15' });
+
+    expect(d28()).not.toHaveProperty('index');
   });
 });
 

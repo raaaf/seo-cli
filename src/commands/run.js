@@ -9,7 +9,7 @@ import {
   loadKeywords, saveKeywords, getPending, newPagesThisMonth, KEYWORD_STATUS, releasePending,
 } from '../lib/keywords.js';
 import { loadImprovements, saveImprovements, parseOverlayKey } from '../lib/improvements.js';
-import { overlayUrl } from '../lib/measure.js';
+import { overlayUrl, normalizeUrl } from '../lib/measure.js';
 import { loadChanges, saveChanges, upsertEntry, markSkipped, REWRITE_KINDS } from '../lib/changes.js';
 import { getPR, deleteBranch } from '../lib/github.js';
 import { strictValidateOpts } from '../lib/landings.js';
@@ -32,12 +32,12 @@ import { track } from '../steps/track.js';
 import { measure } from '../steps/measure.js';
 import { assessAlerts } from '../steps/assess.js';
 import { activeSeasons } from '../lib/seasons.js';
-import { annotateFollowups } from '../lib/assessed-rewrite.js';
+import { annotateFollowups, counterpartPairs } from '../lib/assessed-rewrite.js';
 import { loadAlerts } from '../lib/watch.js';
-import { loadIndexStatus } from '../lib/index-status.js';
-import { buildQueue, nextInLine, DRAFT_TYPES, predictedOf } from '../lib/queue.js';
+import { loadIndexStatus, isIndexed } from '../lib/index-status.js';
+import { buildQueue, nextInLine, freshDraw, DRAFT_TYPES, predictedOf } from '../lib/queue.js';
 import { revertWorseRewrites } from '../steps/revert.js';
-import { collectCandidates, engagementOf, saveQueue, reportQueue } from '../steps/queue.js';
+import { collectCandidates, heldOutSlugs, engagementOf, saveQueue, reportQueue } from '../steps/queue.js';
 import { submitFixes } from '../steps/diagnose.js';
 import { fetchLive, isLive } from '../steps/watch.js';
 
@@ -84,13 +84,13 @@ function failureWarning(entry, e) {
 }
 
 
-// Ledger entries for the queue's brake; an unreadable ledger is a warning and no brake.
-function ledgerEntries(cwd, warnings) {
+// The change ledger for the queue's brake and draws; an unreadable ledger is a warning and no brake.
+function ledgerForQueue(cwd, warnings) {
   try {
-    return loadChanges(cwd).entries;
+    return loadChanges(cwd);
   } catch (e) {
     warnings.push(`Change ledger unreadable for the queue: ${e.message}`);
-    return [];
+    return { entries: [], draws: [] };
   }
 }
 
@@ -307,19 +307,43 @@ const withinBackfill = (date) => {
 };
 
 // `predicted` is what the queue expected of the change (`{ type, score, basis }`), kept for the later look back.
-function ledgerEntry({ kind, slug, urls, prUrl, mergedAt, predicted }) {
+// `indexBase` is the index state of the page when its PR opened (`{ date, indexed }`), the start of the index outcome.
+function ledgerEntry({ kind, slug, urls, prUrl, mergedAt, predicted, indexBase }) {
   return {
     id: prUrl, kind, slug, urls, pr_url: prUrl, merged_at: mergedAt.slice(0, 10),
     baseline: null, readings: { d28: null, d56: null }, revert_candidate: false,
     ...(predicted ? { predicted } : {}),
+    ...(indexBase ? { index_base: indexBase } : {}),
   };
+}
+
+// Index state of an existing page when its PR opens, from the last snapshot; null when the snapshot does not
+// know the page (not in the sitemap, or its check ran out of quota): no base, no outcome later.
+function indexBaseOf(config, cwd, slug) {
+  const url = parseOverlayKey(slug) ? overlayUrl(config, slug) : baseUrlOf(config) + localeUrlPath(config, slug, getDefaultLocale(config));
+  const found = loadIndexStatus(cwd).entries.find(e => normalizeUrl(e.url) === normalizeUrl(url));
+  return found && found.coverageState !== 'unknown' ? { date: format(new Date()), indexed: isIndexed(found) } : null;
+}
+
+// The improvements entry the PR just got carries the base; its ledger entry copies it once the PR is merged.
+function storeIndexBase({ config, cwd, slug, prUrl, warnings }) {
+  try {
+    const base = indexBaseOf(config, cwd, slug);
+    const improvements = loadImprovements(cwd);
+    const entry = base && improvements.entries.find(e => e.pr_url === prUrl);
+    if (!entry) return;
+    entry.index_base = base;
+    saveImprovements(improvements, cwd);
+  } catch (e) {
+    warnings.push(`Index base of ${slug} not stored: ${e.message}`);
+  }
 }
 
 const baseUrlOf = (config) => String(config.base_url || '').replace(/\/+$/, '');
 
 function newPageEntry(kw, mergedAt, config) {
   const paths = kw.sitemap_slugs?.length ? kw.sitemap_slugs : [localeUrlPath(config, kw.target_slug, getDefaultLocale(config))];
-  return ledgerEntry({ kind: 'new', slug: kw.target_slug, urls: paths.map(p => baseUrlOf(config) + p), prUrl: kw.pr_url, mergedAt, predicted: kw.queue });
+  return ledgerEntry({ kind: 'new', slug: kw.target_slug, urls: paths.map(p => baseUrlOf(config) + p), prUrl: kw.pr_url, mergedAt, predicted: kw.queue, indexBase: kw.index_base });
 }
 
 // The counterpart is named by the page's `alternate:` field, which is only on disk after the merge was pulled.
@@ -329,8 +353,9 @@ function rewriteEntry(item, mergedAt, config, cwd) {
   const base = baseUrlOf(config);
   const kind = item.revert ? 'revert' : item.snippet ? 'snippet' : item.faq ? 'faq' : 'rewrite';
   const predicted = item.queue;
+  const indexBase = item.index_base;
   if (parseOverlayKey(item.slug)) {
-    return ledgerEntry({ kind, slug: item.slug, urls: [overlayUrl(config, item.slug)], prUrl: item.pr_url, mergedAt, predicted });
+    return ledgerEntry({ kind, slug: item.slug, urls: [overlayUrl(config, item.slug)], prUrl: item.pr_url, mergedAt, predicted, indexBase });
   }
   const urls = [base + localeUrlPath(config, item.slug, getDefaultLocale(config))];
   try {
@@ -338,7 +363,7 @@ function rewriteEntry(item, mergedAt, config, cwd) {
     const alternate = config.counterpart_locale ? parseFrontmatter(readFileSync(file, 'utf8')).parsed?.alternate : null;
     if (alternate) urls.push(`${base}${config.counterpart_url_prefix || ''}/${alternate}`);
   } catch { /* page not on disk: measured without its counterpart */ }
-  return ledgerEntry({ kind, slug: item.slug, urls, prUrl: item.pr_url, mergedAt, predicted });
+  return ledgerEntry({ kind, slug: item.slug, urls, prUrl: item.pr_url, mergedAt, predicted, indexBase });
 }
 
 // Merged PRs the ledger does not know yet: published keywords (the main loop skips
@@ -547,12 +572,19 @@ export async function runCommand(opts) {
     }
 
     // 1c. Content assessment of index alerts the daily watcher found technically clean.
-    try {
-      report.assessments_waiting = [];
-      report.assessments = await assessAlerts({ config, cwd, dryRun, warnings: report.warnings, waiting: report.assessments_waiting, engagement: rybbit?.pages ?? [] });
-    } catch (e) {
-      rethrowIfBudget(e);
-      report.warnings.push(`Assessment failed: ${e.message}`);
+    // A paused site spends nothing here: no assessment (LLM) and no discovery (SerpAPI), and the report says so.
+    if (config.paused) {
+      const note = 'paused: assessment and discovery skipped';
+      console.log(chalk.yellow(`\n${note}`));
+      report.warnings.push(note);
+    } else {
+      try {
+        report.assessments_waiting = [];
+        report.assessments = await assessAlerts({ config, cwd, dryRun, warnings: report.warnings, waiting: report.assessments_waiting, engagement: rybbit?.pages ?? [] });
+      } catch (e) {
+        rethrowIfBudget(e);
+        report.warnings.push(`Assessment failed: ${e.message}`);
+      }
     }
 
     // 1d. Product catalog (fact source of a page contract). While the shop is unreachable
@@ -572,7 +604,7 @@ export async function runCommand(opts) {
     const keywordsBefore = loadKeywords(cwd);
     const newPagesUsed = newPagesThisMonth(keywordsBefore);
     const remaining = Math.max(0, config.max_new_pages_per_month - newPagesUsed);
-    const discovering = remaining > 0 && !catalogDown;
+    const discovering = remaining > 0 && !catalogDown && !config.paused;
 
     // 1e. Bing queries for discover (start mode) and generate (FAQ questions), refreshed weekly. Never fatal.
     // Only when discover runs, so the answer is used this run (a dry run still writes just the local signal file).
@@ -595,9 +627,13 @@ export async function runCommand(opts) {
     let refreshedSlug = null;
 
     const candidates = await collectCandidates({ config, cwd, catalogDown, toGenerate: due, engagement: engagementOf(rybbit?.pages, config), warnings: report.warnings });
+    // Built once here: `activeSeasons` warns on every call. A season page is never drawn.
+    const seasons = activeSeasons(config.seasons);
+    const today = format(new Date());
+    const ledger = ledgerForQueue(cwd, report.warnings);
     const built = buildQueue({
-      candidates, executed, config, today: format(new Date()),
-      alerts: loadAlerts(cwd, []).open, changes: ledgerEntries(cwd, report.warnings),
+      candidates, executed, config, today,
+      alerts: loadAlerts(cwd, []).open, changes: ledger.entries, draws: ledger.draws, exempt: new Set(seasons.flatMap(s => s.pages)),
       improvements: loadImprovements(cwd), indexEntries: loadIndexStatus(cwd).entries,
     });
     queue = built.queue;
@@ -630,6 +666,8 @@ export async function runCommand(opts) {
               generatedPages.push(page);
               kw.status = KEYWORD_STATUS.PR_OPENED;
               kw.queue = predictedOf(whyOf(keywordEntries.get(kw)));
+              // A new page is in no index snapshot yet: its outcome starts from not indexed.
+              kw.index_base = { date: format(new Date()), indexed: false };
               awaiting.add(kw);
             }
             return pages;
@@ -655,8 +693,30 @@ export async function runCommand(opts) {
       if (entry.type === 'prune') return preparePrune(entry.pick, { config, cwd });
       return prepareImprove({ ...common, pick: entry.pick }, cwd);
     };
+    // The pages of held-out entries: no sibling PR may edit them (inbound links), or the draw would measure a change.
+    const heldOut = queue.filter(e => e.status === 'holdout').flatMap(e => e.touches);
+    // The draw of an entry that starts, for both arms. One draw per page and type and window, so a retry reuses it.
+    const recordDraw = (entry) => {
+      try {
+        const ledger = loadChanges(cwd);
+        if (freshDraw(ledger.draws, entry.slug, entry.type, today)) return;
+        ledger.draws.push({
+          id: `draw:${entry.slug}:${entry.type}:${today}`, arm: entry.arm, key: `${entry.type}:gsc`, slug: entry.slug, type: entry.type,
+          urls: rewriteEntry({ slug: entry.slug }, today, config, cwd).urls, drawn_at: today, baseline: null, readings: { d28: null },
+        });
+        saveChanges(ledger, cwd);
+      } catch (e) {
+        report.warnings.push(`Draw of ${entry.slug} not recorded: ${e.message}`);
+      }
+    };
     const runEntry = async (entry) => {
-      const taken = touchedSlugs(preparedList);
+      if (entry.arm) recordDraw(entry);
+      if (entry.arm === 'holdout') {
+        Object.assign(entry, { status: 'holdout', reason: 'holdout' });
+        heldOut.push(...entry.touches);
+        return;
+      }
+      const taken = [...touchedSlugs(preparedList), ...heldOut];
       if (entry.touches.some(t => taken.includes(t))) { Object.assign(entry, { status: 'deferred', reason: 'overlap' }); return; }
       Object.assign(entry, { status: 'selected', reason: null });
       try {
@@ -675,7 +735,7 @@ export async function runCommand(opts) {
       }
     };
     if (!dryRun) {
-      for (const entry of queue.filter(e => e.status === 'selected' && e.type !== 'new_page')) await runEntry(entry);
+      for (const entry of queue.filter(e => ['selected', 'holdout'].includes(e.status) && e.type !== 'new_page')) await runEntry(entry);
       for (const entry of nextInLine(queue.filter(e => e.type !== 'new_page'), Infinity)) {
         if (used() >= maxPrs) break;
         await runEntry(entry);
@@ -693,8 +753,8 @@ export async function runCommand(opts) {
 
       // 5. One PR per keyword, one per rewrite
       if (generatedPages.length > 0) {
-        // Sibling PRs branch from one checkout: the seasonal PR's files must not be edited by the new pages' inbound-link edits too.
-        const exclude = touchedSlugs(preparedList);
+        // Sibling PRs branch from one checkout, and a held-out page (this run's or a fresh draw's) stays untouched: the new pages' inbound-link edits skip both.
+        const exclude = [...touchedSlugs(preparedList), ...heldOut, ...heldOutSlugs(cwd, today, report.warnings, counterpartPairs(config, cwd))];
         const created = await createPRs({ generatedPages, keywordsData, config, cwd, exclude });
         report.prs.push(...created.prs.map(p => ({ url: p.url, kind: 'new', slug: p.slug })));
         report.warnings.push(...created.warnings);
@@ -708,6 +768,7 @@ export async function runCommand(opts) {
         try {
           const url = await publishImprove(prepared, { config, cwd, warnings: report.warnings });
           if (url) {
+            storeIndexBase({ config, cwd, slug: prepared.slug, prUrl: url, warnings: report.warnings });
             entryOf.get(prepared).status = 'opened';
             report.prs.push({ url, slug: prepared.slug, ...prKind(prepared), ...(prepared.auto === false ? { held: true } : {}) });
             if (prepared.season) refreshedSlug = prepared.slug;
@@ -737,7 +798,6 @@ export async function runCommand(opts) {
       }
     }
 
-    const seasons = activeSeasons(config.seasons);
     if (seasons.length > 0) {
       const had = new Set(keywordsBefore.keywords.map(k => k.keyword));
       report.seasons = seasons.map(({ name, peak }) => ({

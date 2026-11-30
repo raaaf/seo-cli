@@ -1,6 +1,11 @@
 import { readdirSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { loadKeywords, KEYWORD_STATUS } from './keywords.js';
+import { loadIndexStatus, isIndexed } from './index-status.js';
+import { loadHistory } from './index-history.js';
+import { loadPageHistory, trendOf } from './page-history.js';
+import { loadAlerts } from './watch.js';
+import { loadChanges } from './changes.js';
 
 const NEAR_PAGE1_MIN_POSITION = 8;
 const NEAR_PAGE1_MAX_POSITION = 20;
@@ -225,8 +230,73 @@ async function liveSnapshot(gscProperty, baseUrl) {
   return { ...snapshotMetrics(rows), live: true };
 }
 
+const DAY_MS = 86400000;
+const TREND_DAYS = 28;
+
+// Indexed share now (from the snapshot), its change against the history row closest to 28 days back
+// (null while the history spans less than that), and crawl recency from the newest history row. Null
+// without a snapshot. `impressions28` is only known from a live GSC pull.
+function indexSummary(dir, now, impressions28) {
+  const judged = loadIndexStatus(dir).entries.filter(e => e.coverageState !== 'unknown');
+  if (!judged.length) return null;
+  const indexed = judged.filter(e => isIndexed(e)).length;
+  const share = indexed / judged.length;
+
+  const history = loadHistory(dir);
+  const newest = history.at(-1);
+  const dayOf = (row) => Date.parse(`${row.date}T00:00:00Z`);
+  let delta28 = null;
+  if (newest && dayOf(newest) - dayOf(history[0]) >= TREND_DAYS * DAY_MS) {
+    const target = now.getTime() - TREND_DAYS * DAY_MS;
+    const past = history.reduce((best, r) => (Math.abs(dayOf(r) - target) < Math.abs(dayOf(best) - target) ? r : best));
+    delta28 = past.total ? share - past.indexed / past.total : null;
+  }
+
+  return {
+    indexed, total: judged.length, share, delta28,
+    last_crawl: newest?.last_crawl ?? null,
+    crawled_30d: newest?.crawled_30d ?? null,
+    open_alerts: loadAlerts(dir, []).open.length,
+    impressions28,
+  };
+}
+
+// Per arm of the pooled comparison: `drawn` draws made, `executed` treated draws with a merged entry of the
+// same slug and predicted type on or after the draw day (null for holdout, which is never changed),
+// `measured` draws with a d28 reading that carries raw data, `dropped` d28 readings discarded by reason,
+// `median_baseline` median impressions of the baselines already taken. Null without any draw.
+export function drawSummary({ entries = [], draws = [] }) {
+  if (!draws.length) return null;
+  const stats = (arm) => {
+    const own = draws.filter(d => d.arm === arm);
+    const dropped = (reason) => own.filter(d => d.readings?.d28?.raw === null && d.readings.d28.reason === reason).length;
+    const impressions = own.filter(d => d.baseline).map(d => d.baseline.impressions).sort((a, b) => a - b);
+    const mid = Math.floor(impressions.length / 2);
+    return {
+      drawn: own.length,
+      executed: arm === 'holdout' ? null : own.filter(d =>
+        entries.some(e => e.slug === d.slug && e.predicted?.type === d.type && e.merged_at >= d.drawn_at)).length,
+      measured: own.filter(d => d.readings?.d28 && d.readings.d28.raw !== null).length,
+      dropped: { overlap: dropped('overlap'), volume: dropped('volume') },
+      median_baseline: !impressions.length ? null
+        : impressions.length % 2 ? impressions[mid] : (impressions[mid - 1] + impressions[mid]) / 2,
+    };
+  };
+  return { treated: stats('treated'), holdout: stats('holdout') };
+}
+
+// A ledger that cannot be parsed reads as no draws: the dashboard only displays.
+function projectDraws(dir) {
+  try {
+    const { entries, draws } = loadChanges(dir);
+    return drawSummary({ entries, draws });
+  } catch {
+    return null;
+  }
+}
+
 // Aggregate everything the dashboard shows for one project.
-export async function projectSummary(project, { live = false } = {}) {
+export async function projectSummary(project, { live = false, now = new Date() } = {}) {
   const kw = loadKeywords(project.path);
   const counts = {};
   // A merged page (published) is a finished page: it counts as done.
@@ -250,5 +320,7 @@ export async function projectSummary(project, { live = false } = {}) {
   }
 
   const suggestions = buildSuggestions({ counts, backlog, rank, cutoff });
-  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError };
+  const index = indexSummary(project.path, now, live && rank?.live ? rank.impressions : null);
+  const traffic = trendOf(loadPageHistory(project.path));
+  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError, index, traffic, draws: projectDraws(project.path) };
 }
