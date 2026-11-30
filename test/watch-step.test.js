@@ -175,6 +175,29 @@ describe('watch-step', () => {
   });
 });
 
+describe('watch-step: index history', () => {
+  const historyFile = () => join(dir, 'seo/index-history.jsonl');
+  const rows = () => readFileSync(historyFile(), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+  it('writes a history row from the live entries, with the crawl time of this run', async () => {
+    nextIndex.entries = [{ ...entry('page', OK), verdict: 'PASS', lastCrawlTime: '2026-10-06T08:00:00Z' }, entry('other', GONE)];
+    await go('2026-10-07');
+    expect(rows()).toEqual([expect.objectContaining({ date: '2026-10-07', total: 2, indexed: 1, crawled_not_indexed: 1, last_crawl: '2026-10-06' })]);
+  });
+
+  it('writes no history on a dry run', async () => {
+    await go('2026-10-07', { dryRun: true });
+    expect(existsSync(historyFile())).toBe(false);
+  });
+
+  it('turns a failing history write into a warning', async () => {
+    mkdirSync(join(dir, 'seo/index-history.jsonl'), { recursive: true });
+    const report = await go('2026-10-07');
+    expect(report.errors).toEqual([]);
+    expect(report.warnings.some(w => w.startsWith('Index history not written'))).toBe(true);
+  });
+});
+
 describe('watch-step: diagnosis and resubmit', () => {
   const cleanFetch = async (u) => ({ status: 200, finalUrl: u, headers: {}, html: `<html><body>${'word '.repeat(80)}</body></html>` });
   const realDiagnose = (args) => diagnoseAlerts({ ...args, fetch: cleanFetch });
@@ -259,6 +282,15 @@ describe('watch-step: diagnosis and resubmit', () => {
     nextIndex.error = new Error('invalid_grant');
     await go('2026-10-07', { diagnose });
     expect(diagnose).not.toHaveBeenCalled();
+  });
+
+  it('does not resubmit while the site is paused', async () => {
+    const submit = vi.fn();
+    await go('2026-10-07');
+    nextIndex.entries = [entry('page', GONE)];
+    await watch({ config: { ...CONFIG, paused: true }, cwd: dir, today: '2026-10-08', diagnose: realDiagnose, submit });
+    expect(submit).not.toHaveBeenCalled();
+    expect(alertsFile().open[0].resubmitted_at).toBeUndefined();
   });
 
   it('does not resubmit on a dry run', async () => {

@@ -3,6 +3,7 @@ import { loadConfig } from '../lib/config.js';
 import { commitState } from '../lib/state.js';
 import { writeReport } from '../lib/runlog.js';
 import { INDEX_STATUS_FILE } from '../lib/index-status.js';
+import { INDEX_HISTORY_FILE } from '../lib/index-history.js';
 import { ALERTS_FILE, formatAlertDetail } from '../lib/watch.js';
 import { watch } from '../steps/watch.js';
 
@@ -42,7 +43,7 @@ export async function watchCommand(opts = {}) {
 
   if (opts.commit && !dryRun) {
     try {
-      const committed = await commitState({ cwd, repo: config.repo, reason: 'watch', files: [ALERTS_FILE, INDEX_STATUS_FILE] });
+      const committed = await commitState({ cwd, repo: config.repo, reason: 'watch', files: [ALERTS_FILE, INDEX_STATUS_FILE, INDEX_HISTORY_FILE] });
       console.log(chalk.green(`  state committed to the default branch: ${committed.length ? committed.join(', ') : 'nothing changed'}.`));
     } catch (e) {
       report.warnings.push(`State commit failed: ${e.message}`);

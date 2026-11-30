@@ -10,6 +10,7 @@ import { listRecentlyMergedSeoPRs } from '../lib/github.js';
 import { parseOverlayKey } from '../lib/improvements.js';
 import { overlayFilePath, overlayKeyOfFile, parseOverlay } from './overlay.js';
 import { loadIndexStatus } from '../lib/index-status.js';
+import { appendHistory, summarize } from '../lib/index-history.js';
 import { checkIndexStatus } from './index-check.js';
 import { diagnoseAlerts, submitFixes } from './diagnose.js';
 import { siteUrl, knowsSite, getUserSites, getCrawlIssues, getUrlInfo, isCrawled, normalizeUrl } from '../lib/bing.js';
@@ -356,9 +357,10 @@ async function checkBing({ config, today, entries, state, warnings, api }) {
   }
 }
 
-// Sitemap and IndexNow once for all alerts whose live fetch is clean, at most every 7 days.
+// Sitemap and IndexNow once for all alerts whose live fetch is clean, at most every 7 days. Not while the site is paused.
 // Throws before anything is set, so a failed submit is tried again next run.
 async function resubmitClean(state, { config, today, submit }) {
+  if (config.paused) return [];
   const due = state.open.filter(a => a.diagnosis?.cause === 'clean' && !a.resubmitted_at);
   if (!due.length || (state.last_resubmit && state.last_resubmit > addDays(today, -RESUBMIT_EVERY_DAYS))) return [];
   await submit({ config, urls: [...new Set(due.flatMap(a => a.diagnosis.urls.map(u => u.url)))] });
@@ -393,6 +395,13 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
     const checked = await checkIndexStatus(config, cwd, { dryRun });
     // A dry run saved nothing, so the file would still hold the previous snapshot.
     entries = dryRun ? checked.current : loadIndexStatus(cwd).entries;
+    if (!dryRun) {
+      try {
+        appendHistory(cwd, summarize(checked.current, today));
+      } catch (e) {
+        warnings.push(`Index history not written: ${e.message}`);
+      }
+    }
   } catch (e) {
     errors.push(`Index check failed: ${e.message}`);
   }

@@ -115,3 +115,46 @@ describe('live snapshot filtering', () => {
     expect(result.rank.impressions).toBe(100);
   });
 });
+
+describe('dashboard-summary: index', () => {
+  const project = () => ({ path, dir: 'demo', name: 'Demo', config: { score_cutoff: 7 } });
+  const NOW = new Date('2026-11-30T12:00:00Z');
+  const seed = (file, content) => {
+    mkdirSync(join(path, 'seo'), { recursive: true });
+    writeFileSync(join(path, 'seo', file), content, 'utf8');
+  };
+  const snapshot = () => seed('index-status.json', JSON.stringify({ version: 1, updated: '2026-11-30', entries: [
+    { url: 'a', coverageState: 'Submitted and indexed', verdict: 'PASS' },
+    { url: 'b', coverageState: 'Crawled - currently not indexed', verdict: 'NEUTRAL' },
+    { url: 'c', coverageState: 'Crawled - currently not indexed', verdict: 'NEUTRAL' },
+    { url: 'd', coverageState: 'unknown', verdict: null },
+  ] }));
+  const row = (date, indexed, extra = {}) => JSON.stringify({ date, total: 3, indexed, crawled_not_indexed: 3 - indexed, discovered: 0, unknown_to_google: 0, other: 0, unchecked: 0, last_crawl: null, crawled_30d: null, ...extra });
+
+  it('combines the snapshot, the 28 day change, crawl recency and open alerts', async () => {
+    snapshot();
+    seed('index-history.jsonl', [row('2026-11-01', 0), row('2026-11-30', 1, { last_crawl: '2026-11-29', crawled_30d: 3 })].join('\n') + '\n');
+    seed('alerts.json', JSON.stringify({ open: [{ id: 'x' }, { id: 'y' }] }));
+
+    const { index } = await projectSummary(project(), { now: NOW });
+
+    expect(index).toMatchObject({ indexed: 1, total: 3, last_crawl: '2026-11-29', crawled_30d: 3, open_alerts: 2, impressions28: null });
+    expect(index.share).toBeCloseTo(1 / 3);
+    expect(index.delta28).toBeCloseTo(1 / 3);
+  });
+
+  it('has no 28 day change while the history is shorter', async () => {
+    snapshot();
+    seed('index-history.jsonl', [row('2026-11-20', 0), row('2026-11-30', 1)].join('\n') + '\n');
+    expect((await projectSummary(project(), { now: NOW })).index.delta28).toBeNull();
+  });
+
+  it('works without a history file', async () => {
+    snapshot();
+    expect((await projectSummary(project(), { now: NOW })).index).toMatchObject({ indexed: 1, delta28: null, last_crawl: null, open_alerts: 0 });
+  });
+
+  it('is null without an index snapshot', async () => {
+    expect((await projectSummary(project(), { now: NOW })).index).toBeNull();
+  });
+});

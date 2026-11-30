@@ -547,12 +547,19 @@ export async function runCommand(opts) {
     }
 
     // 1c. Content assessment of index alerts the daily watcher found technically clean.
-    try {
-      report.assessments_waiting = [];
-      report.assessments = await assessAlerts({ config, cwd, dryRun, warnings: report.warnings, waiting: report.assessments_waiting, engagement: rybbit?.pages ?? [] });
-    } catch (e) {
-      rethrowIfBudget(e);
-      report.warnings.push(`Assessment failed: ${e.message}`);
+    // A paused site spends nothing here: no assessment (LLM) and no discovery (SerpAPI), and the report says so.
+    if (config.paused) {
+      const note = 'paused: assessment and discovery skipped';
+      console.log(chalk.yellow(`\n${note}`));
+      report.warnings.push(note);
+    } else {
+      try {
+        report.assessments_waiting = [];
+        report.assessments = await assessAlerts({ config, cwd, dryRun, warnings: report.warnings, waiting: report.assessments_waiting, engagement: rybbit?.pages ?? [] });
+      } catch (e) {
+        rethrowIfBudget(e);
+        report.warnings.push(`Assessment failed: ${e.message}`);
+      }
     }
 
     // 1d. Product catalog (fact source of a page contract). While the shop is unreachable
@@ -572,7 +579,7 @@ export async function runCommand(opts) {
     const keywordsBefore = loadKeywords(cwd);
     const newPagesUsed = newPagesThisMonth(keywordsBefore);
     const remaining = Math.max(0, config.max_new_pages_per_month - newPagesUsed);
-    const discovering = remaining > 0 && !catalogDown;
+    const discovering = remaining > 0 && !catalogDown && !config.paused;
 
     // 1e. Bing queries for discover (start mode) and generate (FAQ questions), refreshed weekly. Never fatal.
     // Only when discover runs, so the answer is used this run (a dry run still writes just the local signal file).

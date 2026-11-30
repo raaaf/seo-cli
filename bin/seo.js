@@ -20,6 +20,7 @@ import { liveCheckCommand } from '../src/commands/live-check.js';
 import { submitSitemapCommand } from '../src/commands/submit-sitemap.js';
 import { indexnowCommand } from '../src/commands/indexnow.js';
 import { indexStatusCommand } from '../src/commands/index-status.js';
+import { indexHistoryCommand } from '../src/commands/index-history.js';
 import { watchCommand } from '../src/commands/watch.js';
 import { dashboardCommand } from '../src/commands/dashboard.js';
 import { improveCommand } from '../src/commands/improve.js';
@@ -116,6 +117,13 @@ program
   .option('--json', 'print the inspection results and diff as JSON')
   .option('--commit', 'commit seo/index-status.json to main via the GitHub API')
   .action(indexStatusCommand);
+
+program
+  .command('index-history')
+  .description('Maintain seo/index-history.jsonl, the index counts over time')
+  .option('--backfill', 'rebuild past rows from the git log of seo/index-status.json (full clone only)')
+  .option('--commit', 'commit seo/index-history.jsonl to the default branch via the GitHub API')
+  .action(indexHistoryCommand);
 
 program
   .command('watch')

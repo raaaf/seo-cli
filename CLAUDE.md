@@ -20,7 +20,8 @@ node bin/seo.js live-check <targets...>  # wait until pages are live (watch.chec
 node bin/seo.js submit-sitemap    # (re)submit <base_url>/sitemap.xml to GSC
 node bin/seo.js indexnow          # push all sitemap URLs to IndexNow (Bing, Yandex, Seznam, Naver)
 node bin/seo.js index-status      # live Google index coverage per sitemap URL, diffed against last week
-node bin/seo.js watch        # daily guard, no LLM: index status + traffic vs seo/alerts.json (--commit pushes alerts + index snapshot only if changed, --report <path>, --dry-run)
+node bin/seo.js watch        # daily guard, no LLM: index status + traffic vs seo/alerts.json (--commit pushes alerts + index snapshot + index history only if changed, --report <path>, --dry-run)
+node bin/seo.js index-history --backfill [--commit]  # rebuild past seo/index-history.jsonl rows from git (full local clone only)
 node bin/seo.js conversational    # group GSC queries into AI-Mode artefacts, tracker probes and real questions
 ```
 
@@ -67,6 +68,7 @@ Short pointers; the full wording lives in the nested file named after each rule.
 | `seo/queue.json` | The queue of the last `seo run`: `type`, `slug`, `source`, `status`, `reason` per entry, no scores (those are in `report.queue`) | state commit to main |
 | `seo/changes.json` | Change ledger: one entry per merged seo PR (`kind` new/rewrite/snippet/faq/revert, `urls`, `merged_at`, `baseline`, readings `d28`/`d56`, `revert_candidate`, `revert`) | state commit to main |
 | `seo/index-status.json` | Last week's Google index coverage per sitemap URL, for the weekly diff | state commit to main |
+| `seo/index-history.jsonl` | Index counts over time: a row when a count changed plus a weekly heartbeat, from the live inspection in `seo watch` (`summarize`/`appendHistory` in `src/lib/index-history.js`). Crawl recency (`last_crawl`, `crawled_30d`) lives here, because `index-status.json` freezes `lastCrawlTime` while a verdict is unchanged. Rows with unchecked URLs are skipped. Read by `seo dashboard` | state commit to main |
 | `seo/budget.json` | SerpAPI searches, Anthropic API spend and subscription usage of the month | state commit to main |
 | `seo/signals/bing.json` | Bing query cache (7 days, `queries:<site>`), only with `bing.enabled` | state commit to main |
 | `seo/signals/rybbit.json` | Rybbit raw answer cache (7 days, `<site>:<endDate>:<kind>:<startDate>`), only with `rybbit.enabled` | state commit to main |

@@ -58,3 +58,27 @@ describe('dashboard-cmd', () => {
     expect(projectSummary).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('dashboard-cmd: index table', () => {
+  const idx = (indexed, total, extra = {}) => ({ indexed, total, share: indexed / total, delta28: null, last_crawl: null, crawled_30d: null, open_alerts: 0, impressions28: null, ...extra });
+
+  it('lists projects with an index snapshot by share ascending and prints n/a for missing data', async () => {
+    discoverProjects.mockReturnValue([
+      { dir: 'alpha', name: 'Alpha', config: {} },
+      { dir: 'beta', name: 'Beta', config: {} },
+      { dir: 'gamma', name: 'Gamma', config: {} },
+    ]);
+    projectSummary.mockImplementation(async (p) => ({ ...summaryFor(p), index: { alpha: idx(9, 10, { delta28: 0.1, last_crawl: '2026-11-29' }), beta: idx(0, 20), gamma: null }[p.dir] }));
+
+    await dashboardCommand({});
+
+    const lines = logs.join('\n').split('\n');
+    const start = lines.findIndex(l => l.includes('INDEX') && !l.includes('PROJECT'));
+    const table = lines.slice(start, lines.indexOf('', start)).join('\n');
+    expect(table.indexOf('beta')).toBeGreaterThan(-1);
+    expect(table.indexOf('beta')).toBeLessThan(table.indexOf('alpha'));
+    expect(table).not.toMatch(/gamma/);
+    expect(table).toMatch(/alpha\s+9\/10\s+90\.0%\s+\+10\.0pt\s+2026-11-29/);
+    expect(table).toMatch(/beta\s+0\/20\s+0\.0%\s+n\/a/);
+  });
+});

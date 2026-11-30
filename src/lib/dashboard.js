@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { loadKeywords, KEYWORD_STATUS } from './keywords.js';
+import { loadIndexStatus, isIndexed } from './index-status.js';
+import { loadHistory } from './index-history.js';
+import { loadAlerts } from './watch.js';
 
 const NEAR_PAGE1_MIN_POSITION = 8;
 const NEAR_PAGE1_MAX_POSITION = 20;
@@ -225,8 +228,39 @@ async function liveSnapshot(gscProperty, baseUrl) {
   return { ...snapshotMetrics(rows), live: true };
 }
 
+const DAY_MS = 86400000;
+const TREND_DAYS = 28;
+
+// Indexed share now (from the snapshot), its change against the history row closest to 28 days back
+// (null while the history spans less than that), and crawl recency from the newest history row. Null
+// without a snapshot. `impressions28` is only known from a live GSC pull.
+function indexSummary(dir, now, impressions28) {
+  const judged = loadIndexStatus(dir).entries.filter(e => e.coverageState !== 'unknown');
+  if (!judged.length) return null;
+  const indexed = judged.filter(e => isIndexed(e)).length;
+  const share = indexed / judged.length;
+
+  const history = loadHistory(dir);
+  const newest = history.at(-1);
+  const dayOf = (row) => Date.parse(`${row.date}T00:00:00Z`);
+  let delta28 = null;
+  if (newest && dayOf(newest) - dayOf(history[0]) >= TREND_DAYS * DAY_MS) {
+    const target = now.getTime() - TREND_DAYS * DAY_MS;
+    const past = history.reduce((best, r) => (Math.abs(dayOf(r) - target) < Math.abs(dayOf(best) - target) ? r : best));
+    delta28 = past.total ? share - past.indexed / past.total : null;
+  }
+
+  return {
+    indexed, total: judged.length, share, delta28,
+    last_crawl: newest?.last_crawl ?? null,
+    crawled_30d: newest?.crawled_30d ?? null,
+    open_alerts: loadAlerts(dir, []).open.length,
+    impressions28,
+  };
+}
+
 // Aggregate everything the dashboard shows for one project.
-export async function projectSummary(project, { live = false } = {}) {
+export async function projectSummary(project, { live = false, now = new Date() } = {}) {
   const kw = loadKeywords(project.path);
   const counts = {};
   // A merged page (published) is a finished page: it counts as done.
@@ -250,5 +284,6 @@ export async function projectSummary(project, { live = false } = {}) {
   }
 
   const suggestions = buildSuggestions({ counts, backlog, rank, cutoff });
-  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError };
+  const index = indexSummary(project.path, now, live && rank?.live ? rank.impressions : null);
+  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError, index };
 }

@@ -99,6 +99,20 @@ function renderOverview(summaries, week) {
   ].join('\n');
 }
 
+// One row per project with an index snapshot, worst share first. "n/a" where the history is too short
+// or carries no crawl recency (backfilled rows).
+function renderIndex(summaries) {
+  const rows = summaries.filter(s => s.index).sort((a, b) => a.index.share - b.index.share);
+  if (!rows.length) return null;
+  const head = pad('PROJECT', 16) + pad('INDEXED', 12) + pad('SHARE', 8) + pad('28D', 9) + pad('LAST CRAWL', 12) + pad('CRAWLED 30D', 13) + pad('ALERTS', 8) + 'IMPR 28D';
+  const lines = rows.map(({ project, index: i }) => {
+    const change = i.delta28 == null ? 'n/a' : `${i.delta28 >= 0 ? '+' : ''}${(i.delta28 * 100).toFixed(1)}pt`;
+    return pad(project.dir, 16) + pad(`${i.indexed}/${i.total}`, 12) + pad(pct(i.share), 8) + pad(change, 9) +
+      pad(i.last_crawl ?? 'n/a', 12) + pad(i.crawled_30d ?? 'n/a', 13) + pad(i.open_alerts, 8) + (i.impressions28 ?? 'n/a');
+  });
+  return [chalk.bold('INDEX'), chalk.dim(head), ...lines].join('\n');
+}
+
 export async function dashboardCommand(opts = {}) {
   const projects = discoverProjects();
   const filtered = opts.project
@@ -120,6 +134,8 @@ export async function dashboardCommand(opts = {}) {
 
   const week = isoWeek();
   console.log('\n' + renderOverview(summaries, week) + '\n');
+  const index = renderIndex(summaries);
+  if (index) console.log(index + '\n');
   console.log(summaries.map(renderProject).join('\n\n'));
   console.log('');
 }

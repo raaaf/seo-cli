@@ -942,13 +942,23 @@ describe('the action queue', () => {
 
     it('lets only reverts run while paused, and says so', async () => {
       CONFIG.paused = true;
-      discover.mockResolvedValue(keywordsData());
+      seedState('keywords.json', keywordsData());
 
       await run();
 
       expect(generatePage).not.toHaveBeenCalled();
       expect(queueOf()).toEqual([['new_page', 'hochzeit-planen', 'blocked', 'paused']]);
       expect(report().warnings.join('\n')).toMatch(/paused/);
+    });
+
+    it('spends nothing on assessment and discovery while paused, and says so in the report', async () => {
+      CONFIG.paused = true;
+
+      await run();
+
+      expect(assessAlerts).not.toHaveBeenCalled();
+      expect(discover).not.toHaveBeenCalled();
+      expect(report().warnings).toContain('paused: assessment and discovery skipped');
     });
 
     it('warns when actions were selected and no PR was opened', async () => {

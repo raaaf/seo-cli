@@ -66,19 +66,22 @@ seo run --dry-run  # preview without committing
 |---|---|
 | `seo init` | Interactive setup, writes `seo.config.yaml` in the current project |
 | `seo run [--dry-run] [--report <path>]` | Full pipeline: reconcile status with the real PR state, discover, generate, validate, fact-check, one PR per keyword. Improves an existing page when the backlog is empty. `--report` writes the run report as JSON |
-| `seo watch [--commit] [--report <path>] [--dry-run]` | Daily guard without an LLM: index status plus landing page traffic against `seo/alerts.json`. Open index alerts get a technical diagnosis (live fetch as Googlebot plus the last Google crawl), and a clean one resubmits the sitemap and IndexNow at most every 7 days. Reports (`status: alert`/`resolved`) only what opens, changes diagnosis or resolves, `watch_ok` otherwise. `--commit` pushes only `seo/alerts.json` and `seo/index-status.json`, only when they changed |
-| `seo improve [--dry-run]` | Rewrite the existing page with the strongest case, from live GSC data |
+| `seo watch [--commit] [--report <path>] [--dry-run]` | Daily guard without an LLM: index status plus landing page traffic against `seo/alerts.json`. Open index alerts get a technical diagnosis (live fetch as Googlebot plus the last Google crawl), and a clean one resubmits the sitemap and IndexNow at most every 7 days. Reports (`status: alert`/`resolved`) only what opens, changes diagnosis or resolves, `watch_ok` otherwise. `--commit` pushes only `seo/alerts.json`, `seo/index-status.json` and `seo/index-history.jsonl`, only when they changed. With `paused: true` it makes no resubmit |
+| `seo index-history --backfill [--commit]` | Rebuilds past rows of `seo/index-history.jsonl` from the git log of `seo/index-status.json` (full local clone only, exits 1 in a shallow one; rows already in the file win; backfilled rows carry no crawl recency) |
+| `seo improve [--dry-run]` | Rewrite the existing page with the strongest case, from live GSC data. With `paused: true` and no `--slug` it rewrites nothing |
 | `seo links [--dry-run]` | Gives every landing page with fewer than 3 inbound links up to 3, as `related_pages` entries on on-topic pages (code checks eligibility, Haiku judges the topic, one call per page). One PR on `seo/links/<week>`. New-page and improve PRs do the same for their own page; `inbound_links: false` turns that off |
 | `seo check <files...>` | Validate already-generated landing-page markdown (CI gate) |
 | `seo verify <files...> [--commit --branch <ref>] [--pr <n>] [--report <path>]` | Independent second fact pass (gate, `quality: strict` projects only, others print `skipped`): recomputes derived numbers, needs the statute wording for law claims and the vendor's own page for third-party prices. Patches what it can (`--commit` pushes the patch to the PR branch and prints `VERIFY_HEAD_SHA=<sha>`), writes its findings into the PR body between `<!-- seo-verify:start -->` and `<!-- seo-verify:end -->` (`--pr`), exits 3 while a finding stands |
 | `seo live-check <targets...> [--head-ref <ref>] [--wait <minutes>]` | Waits until pages answer like a deployed page (URLs, or the PR's changed files with `--head-ref`); only with `watch.check_deploy`, otherwise it passes at once. Exit 1 when still not live |
-| `seo dashboard [--live] [--project <name>] [--json]` | Cross-project overview: funnel, rankings, movers, suggestions |
+| `seo dashboard [--live] [--project <name>] [--json]` | Cross-project overview: funnel, rankings, movers, suggestions, and an Index table (indexed share, 28-day change, last Google crawl, open alerts, with `--live` 28-day impressions) |
 | `seo submit-sitemap` | (Re)submit `<base_url>/sitemap.xml` to Google Search Console |
 | `seo indexnow` | Push all sitemap URLs to IndexNow (Bing, Yandex, Seznam, Naver), using the `indexnow_key` config key |
 
 A local `seo run` without `--dry-run` commits the machine state (see below) straight to `main` as well, so run `git pull` afterwards.
 
-`dashboard` is cross-project: it auto-discovers every project with a `seo.config.yaml` under `~/Local Sites` (override via `SEO_PROJECT_ROOTS`, colon-separated). Linked git worktrees (a `.git` file instead of a directory) are skipped, so a project shows once.
+`dashboard` is cross-project: it auto-discovers every project with a `seo.config.yaml` under `~/Local Sites` (override via `SEO_PROJECT_ROOTS`, colon-separated). Linked git worktrees (a `.git` file instead of a directory) are skipped, so a project shows once. Example: `SEO_PROJECT_ROOTS=$HOME/Developer/apps:$HOME/Developer/web seo dashboard --live`.
+
+`paused: true` in `seo.config.yaml` is a stop that costs nothing: `seo run` blocks every candidate except reverts and skips assessment (LLM) and discovery (SerpAPI) with one report line, `seo watch` makes no resubmit, and `seo improve` without `--slug` rewrites nothing. A named `--slug` rewrite and the sitemap submit for PRs the owner merged still run.
 
 ## Automation (GitHub Actions)
 
@@ -253,6 +256,7 @@ The machine state goes straight to `main` (commit message `seo: state (<reason>)
 | `seo/improvements.json` | Which page was rewritten when, the queries behind it, its PR url and merge date | state commit to `main` |
 | `seo/changes.json` | Change ledger: every merged seo PR (new page or rewrite) with its merge date, baseline and the 28 and 56 day readings | state commit to `main` |
 | `seo/index-status.json` | Google index coverage per sitemap URL, rewritten daily by `seo watch`; `updated` moves only when an entry does, and an `unknown` entry (quota) never replaces the previous one | state commit to `main` |
+| `seo/index-history.jsonl` | One row per day on which the index counts changed, plus a weekly heartbeat, written by `seo watch` from the live inspection: `date`, `total`, `indexed`, `crawled_not_indexed`, `discovered`, `unknown_to_google`, `other`, `last_crawl`, `crawled_30d`. Days with unchecked URLs (quota) write nothing. Crawl recency lives here because `index-status.json` keeps old `lastCrawlTime` values | state commit to `main` |
 | `seo/alerts.json` | Watcher state: `open` alerts (`deindexed:<url>`, `site_not_indexed`, `traffic_drop`, `watch_blind`, `ai_crawler_blocked`, `structured_data`; index alerts carry `diagnosis`, `resubmitted_at` and, from `seo run`, `assessment`), `known_indexed` URLs, the traffic hysteresis, the failure counter, `last_resubmit`, and the pending counters of the crawler and structured data checks (`ai_crawlers.pending`/`ok_seen`, `structured_data.pending`) | state commit to `main` |
 | `seo/last-run.json` | Report of the last `seo run` or `seo improve` (without the per-change lists) | state commit to `main` |
 | `seo/runs.jsonl` | One line per `seo run`/`seo improve` (`date`, `mode`, `status`, `prs`, `llm`, `budget`, warning and error counts), last 52 | state commit to `main` |
