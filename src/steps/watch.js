@@ -527,7 +527,7 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
   // Health alerts after the measurement, saved also when the index check failed.
   let health = { state: next, opened: [], resolved: [] };
   try {
-    const hasImpressions = traffic ? traffic.status === 'ok' : null;
+    const hasImpressions = traffic ? traffic.current + traffic.previous > 0 : null;
     const overdue = hasImpressions ? overdueReadings(loadChanges(cwd).entries, today) : [];
     health = evaluateHealth(next, { paused: Boolean(config.paused), lastRunDate: lastRunDate(cwd), hasImpressions, overdue }, today);
   } catch (e) {

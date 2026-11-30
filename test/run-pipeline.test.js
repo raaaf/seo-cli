@@ -772,6 +772,21 @@ describe('change ledger kinds and predictions', () => {
 
     expect(loadImprovements(dir).entries[0]).not.toHaveProperty('index_base');
   });
+
+  it('stores no index base while the snapshot only has an unknown state for the page', async () => {
+    seedGscPage();
+    discover.mockResolvedValue({ version: 1, keywords: [] });
+    seedState('index-status.json', { version: 1, entries: [{ url: 'https://demo.example/preise', verdict: 'FAIL', coverageState: 'unknown' }] });
+    prepareImprove.mockResolvedValue({ slug: 'preise', files: [], record: {}, prTitle: 't', prBody: 'b' });
+    publishImprove.mockImplementation(async () => {
+      seedState('improvements.json', { version: 1, entries: [{ slug: 'preise', date: format(new Date()), pr_url: URL_A }] });
+      return URL_A;
+    });
+
+    await run();
+
+    expect(loadImprovements(dir).entries[0]).not.toHaveProperty('index_base');
+  });
 });
 
 describe('behaviour matrix of the improve slots', () => {

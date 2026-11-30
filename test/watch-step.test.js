@@ -875,4 +875,18 @@ describe('watch-step: daily measurement and health alerts', () => {
     expect(second.alerts.resolved.map(a => a.id)).toEqual(['measurement_stale']);
     expect(alertsFile().open).toEqual([]);
   });
+
+  it('opens measurement_stale below the traffic_drop impressions floor too', async () => {
+    gsc({ current: 50, previous: 50 });
+    ledger('page');
+    const report = await go(TODAY, { measureFn: async () => ({}) });
+    expect(report.alerts.opened.map(a => a.id)).toEqual(['measurement_stale']);
+  });
+
+  it('does not open measurement_stale without any landing impressions', async () => {
+    gsc({ current: 0, previous: 0 });
+    ledger('page');
+    const report = await go(TODAY, { measureFn: async () => ({}) });
+    expect(report.alerts.opened.map(a => a.id)).not.toContain('measurement_stale');
+  });
 });
