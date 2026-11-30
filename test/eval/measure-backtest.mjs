@@ -19,7 +19,8 @@
 // A/A shares are taken over pairs that got a verdict; the lift share over all pairs, so a pair the
 // rule cannot decide counts as not detected. Gated readings: d28 shares, twice negative (d28 and d56),
 // d56 shares are printed only.
-// (e) pooled comparison (`compare` and `decide` of src/lib/learning.js) on the raw effect of the d28 A/A pairs:
+// (e) pooled comparison (`compare` and `decide` of src/lib/learning.js) on the raw effect of the d28 A/A pairs
+// plus the holdout draws of the given project dirs (counted as picker-like pairs):
 // smallest group size with at most 10 % false `promoted`, at most 10 % false `suspended`, at most 5 %
 // `suspended` at a 1.25x effect and at least 80 % `promoted` at 1.5x; exit 1 when no size passes.
 // Exit 0 ok, 1 a stage A number missed, an arm below its minimum n or no group size in (e), 2 error (GSC,
@@ -268,7 +269,14 @@ async function backtest(dir, index) {
   out.push(`(d) null simulation (${NULL_DRAWS} draws, ${NULL_TREATED} treated vs ${NULL_HELD_OUT} held out, picker-like A/A effects n=${sim.n}): net <= ${NULL_NET_LOW} or >= ${NULL_NET_HIGH} in ${pct(sim.share)}${sim.over ? '  OVER LIMIT' : ''}`);
   out.push(misses.length ? `MISSED: ${misses.join('; ')}` : 'stage A numbers: all met');
   console.log(out.join('\n'));
-  return { missed: misses.length > 0, nullOver: sim.over, units: aa.filter(p => p.d28.raw).map(p => ({ y: p.d28.raw.log, date: p.date, picker: p.picker })) };
+  // Holdout draws with a d28 raw effect are untouched pages a real picker chose: picker-like pairs.
+  const held = loadChanges(dir).draws.filter(d => d.arm === 'holdout' && d.readings?.d28?.raw);
+  out.push(`holdout draws with a d28 raw effect: ${held.length}`);
+  const units = [
+    ...aa.filter(p => p.d28.raw).map(p => ({ y: p.d28.raw.log, date: p.date, picker: p.picker })),
+    ...held.map(d => ({ y: d.readings.d28.raw.log, date: d.drawn_at, picker: true })),
+  ];
+  return { missed: misses.length > 0, nullOver: sim.over, units };
 }
 
 const mean = (xs) => xs.reduce((a, x) => a + x, 0) / xs.length;

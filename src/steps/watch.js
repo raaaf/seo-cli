@@ -528,7 +528,8 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
   let health = { state: next, opened: [], resolved: [] };
   try {
     const hasImpressions = traffic ? traffic.current + traffic.previous > 0 : null;
-    const overdue = hasImpressions ? overdueReadings(loadChanges(cwd).entries, today) : [];
+    const ledger = hasImpressions ? loadChanges(cwd) : null;
+    const overdue = ledger ? overdueReadings([...ledger.entries, ...ledger.draws], today) : [];
     health = evaluateHealth(next, { paused: Boolean(config.paused), lastRunDate: lastRunDate(cwd), hasImpressions, overdue }, today);
   } catch (e) {
     warnings.push(`Health check failed: ${e.message}`);

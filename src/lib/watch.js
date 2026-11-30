@@ -398,14 +398,15 @@ export function evaluateWatch(state, { today, entries, traffic, liveChecks = nul
 
 /**
  * Due readings of the change ledger that are still empty `graceDays` after they fell due, as
- * `"<slug> <d28|d56>"`. Entries that map to no landing page (`unmapped`) are never measured and skipped.
+ * `"<slug> <d28|d56>"`. `entries` may hold draws (they carry `drawn_at` and an `arm`, and have a d28
+ * reading only). Items that map to no landing page (`unmapped`) are never measured and skipped.
  */
 export function overdueReadings(entries, today, graceDays = MEASURE_GRACE_DAYS) {
   const overdue = [];
   for (const entry of entries) {
     if (entry.unmapped) continue;
-    const windows = windowsFor(entry.merged_at);
-    for (const key of ['d28', 'd56']) {
+    const windows = windowsFor(entry.merged_at ?? entry.drawn_at);
+    for (const key of entry.arm ? ['d28'] : ['d28', 'd56']) {
       if (!entry.readings?.[key] && isDue(windows[key], addDays(today, -graceDays))) overdue.push(`${entry.slug} ${key}`);
     }
   }

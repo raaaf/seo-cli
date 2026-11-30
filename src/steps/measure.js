@@ -8,17 +8,21 @@ import { loadIndexStatus, isIndexed } from '../lib/index-status.js';
 import { rybbitActive, landingSlugs, getRybbitStats, readingStats } from '../lib/signals/rybbit.js';
 import {
   addDays, windowsFor, isDue, normalizeUrl, urlToSlug, aggregatePages, sumMetrics, buildControls,
-  verdictFor, NONE, isOverlap, isRevertCandidate, siteTotals, rawEffect,
+  verdictFor, NONE, isOverlap, isRevertCandidate, siteTotals, rawEffect, MIN_TARGET_IMPRESSIONS,
 } from '../lib/measure.js';
 
 const READINGS = ['d28', 'd56'];
+// A draw (a started Search Console pick of either arm) is read once, after 28 days.
+const DRAW_READINGS = ['d28'];
+// The reading of a page that had traffic before and has no row after: the same floor in both arms.
+const MISSING_LOG = -Math.log(4);
 // Readings older than this are not completed with Rybbit values afterwards.
 const BACKFILL_DAYS = 90;
 
 /**
  * Computes every due, still empty reading of the change ledger and saves it.
  * Rewrites get a verdict against matched control pages, new pages their absolute
- * values. Costs GSC queries only. A failing reading is a warning, the run goes on.
+ * values, draws of the pooled comparison their raw effect only (`measureDraw`). Costs GSC queries only. A failing reading is a warning, the run goes on.
  * Returns the `measurement` section of the run report.
  *
  * The daily watcher bounds it: `maxReadings` and `deadlineMs` leave the rest for the next day, and
@@ -79,6 +83,44 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
     return rybbitDeferred ? { ...reading, rybbit: null } : reading;
   }
 
+  // Page totals of the baseline and of one reading window, the target's baseline (stored once) and the pages
+  // touched near it, which are no control. Shared by the verdict of an entry and the raw effect of a draw.
+  async function targetWindows(entry, windows, window) {
+    const { pages: baselinePages, others: baselineOthers } = await windowPages(windows.baseline);
+    const { pages: afterPages, others: afterOthers } = await windowPages(window);
+    const target = normalizeUrl(entry.urls[0]);
+    entry.baseline ??= { window: windows.baseline, ...(baselinePages.get(target) ?? NONE) };
+    const touched = new Set(changes.entries
+      .filter(e => e.merged_at >= windows.baseline.startDate && e.merged_at <= windows.d56.endDate)
+      .flatMap(e => e.urls.map(normalizeUrl)));
+    return { baselinePages, baselineOthers, afterPages, afterOthers, target, touched };
+  }
+
+  // Raw effect of the target against the rest of the site, without the target and the pages touched near it.
+  const rawOf = (entry, after, maps) => rawEffect({
+    target: { before: entry.baseline, after },
+    site: siteTotals({ ...maps, exclude: new Set([...maps.touched, ...entry.urls.map(normalizeUrl)]) }),
+  });
+
+  // One reading of a draw, the same path for both arms: the raw effect and no verdict. The treated arm's own PR
+  // (the first of its page and type merged after the draw) is the change under test and no overlap; any
+  // other change of the page in the window drops the draw out.
+  async function measureDraw(draw) {
+    const windows = windowsFor(draw.drawn_at);
+    const reading = { measured_at: today, window: windows.d28 };
+    const own = draw.arm === 'treated'
+      ? changes.entries.filter(e => e.slug === draw.slug && e.predicted?.type === draw.type && e.merged_at >= draw.drawn_at)
+        .sort((a, b) => a.merged_at.localeCompare(b.merged_at))[0]
+      : null;
+    if (isOverlap(draw, changes.entries.filter(e => e !== own), { startDate: windows.baseline.startDate, endDate: windows.d28.endDate })) {
+      return { ...reading, raw: null, reason: 'overlap' };
+    }
+    const maps = await targetWindows(draw, windows, windows.d28);
+    if (draw.baseline.impressions < MIN_TARGET_IMPRESSIONS) return { ...reading, raw: null, reason: 'volume' };
+    if (!maps.afterPages.has(maps.target)) return { ...reading, raw: { log: MISSING_LOG, missing: true } };
+    return { ...reading, raw: rawOf(draw, maps.afterPages.get(maps.target), maps) };
+  }
+
   async function measureGsc(entry, key) {
     const windows = windowsFor(entry.merged_at);
     const window = windows[key];
@@ -92,20 +134,14 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
     if (isOverlap(entry, changes.entries, { startDate: windows.baseline.startDate, endDate: window.endDate })) {
       return { ...reading, verdict: 'insufficient_data', reason: 'overlap' };
     }
-    const { pages: baselinePages, others: baselineOthers } = await windowPages(windows.baseline);
-    const { pages: afterPages, others: afterOthers } = await windowPages(window);
-    const target = normalizeUrl(entry.urls[0]);
-    entry.baseline ??= { window: windows.baseline, ...(baselinePages.get(target) ?? NONE) };
+    const maps = await targetWindows(entry, windows, window);
+    const { baselinePages, baselineOthers, afterPages, afterOthers, target, touched } = maps;
     // A row with small numbers is a real value; no row at all is not a zero.
     if (entry.baseline.impressions > 0 && !afterPages.has(target)) {
       return { ...reading, verdict: 'insufficient_data', reason: 'missing' };
     }
     const after = afterPages.get(target) ?? NONE;
 
-    // Pages touched near this one, counterparts included, are no control.
-    const touched = new Set(changes.entries
-      .filter(e => e.merged_at >= windows.baseline.startDate && e.merged_at <= windows.d56.endDate)
-      .flatMap(e => e.urls.map(normalizeUrl)));
     // Fewer than 12 landing controls: the other URLs of the site join them (blog, home, tools), a looser
     // comparison that is marked on the reading and never leads to a revert.
     const { controls, fromSite } = buildControls({
@@ -117,8 +153,7 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
     });
     const verdict = verdictFor({ target: { before: entry.baseline, after }, controls, siteControls: fromSite });
     // Raw effect against the rest of the site, for the pooled comparison of draws.
-    const site = siteTotals({ baselinePages, baselineOthers, afterPages, afterOthers, exclude: new Set([...touched, ...entry.urls.map(normalizeUrl)]) });
-    const raw = rawEffect({ target: { before: entry.baseline, after }, site });
+    const raw = rawOf(entry, after, maps);
 
     return { ...reading, ...after, ...verdict, raw, ...(fromSite ? { controls_source: 'site' } : {}) };
   }
@@ -127,9 +162,14 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
   let dirty = false;
   const fresh = new Set();
   const changed = [];
-  for (const entry of changes.entries) {
-    const windows = windowsFor(entry.merged_at);
-    for (const key of READINGS) {
+  // Entries and draws in one list by the day their first reading falls due, so `maxReadings` and the deadline
+  // cut both alike.
+  const dayOf = (item) => item.merged_at ?? item.drawn_at;
+  const work = [...changes.entries, ...changes.draws].sort((a, b) => windowsFor(dayOf(a)).d28.endDate.localeCompare(windowsFor(dayOf(b)).d28.endDate));
+  for (const entry of work) {
+    const isDraw = changes.draws.includes(entry);
+    const windows = windowsFor(dayOf(entry));
+    for (const key of isDraw ? DRAW_READINGS : READINGS) {
       if (entry.unmapped) break;
       if (entry.readings[key] || !isDue(windows[key], today)) continue;
       if (isUnmapped(entry)) {
@@ -141,10 +181,10 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
       if (due >= maxReadings || Date.now() >= deadline) break;
       due++;
       try {
-        entry.readings[key] = await measureEntry(entry, key);
+        entry.readings[key] = isDraw ? await measureDraw(entry) : await measureEntry(entry, key);
         fresh.add(entry.readings[key]);
         dirty = true;
-        changed.push({ slug: entry.slug, kind: entry.kind, reading: key, verdict: entry.readings[key].verdict ?? null });
+        changed.push({ slug: entry.slug, kind: isDraw ? 'draw' : entry.kind, reading: key, verdict: entry.readings[key].verdict ?? null });
       } catch (e) {
         warnings.push(`Measurement of ${entry.slug} (${key}) failed: ${e.message}`);
       }
@@ -152,7 +192,7 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
       if (!entry.readings[key]) break;
     }
     // Gaps from an earlier Rybbit outage: only the field is filled in, verdict and GSC values stay.
-    if (rybbitOn && !entry.unmapped) {
+    if (rybbitOn && !entry.unmapped && !isDraw) {
       for (const key of READINGS) {
         const reading = entry.readings[key];
         const gap = reading?.rybbit === null || (reading?.rybbit && (reading.rybbit.macro === null || reading.rybbit.micro === null));

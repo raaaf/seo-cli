@@ -280,6 +280,91 @@ describe('measure-step: raw effect', () => {
   });
 });
 
+describe('measure-step: draws', () => {
+  const draw = (over = {}) => ({
+    id: 'draw:target:rewrite:2026-08-01', arm: 'treated', key: 'rewrite:gsc', slug: 'target', type: 'rewrite', urls: [url('target')],
+    drawn_at: MERGED, baseline: null, readings: { d28: null }, ...over,
+  });
+  const seedDraws = (draws, entries = []) => saveChanges({ entries, draws }, dir);
+  const readingOf = () => loadChanges(dir).draws[0].readings.d28;
+  const usual = () => mockGsc({
+    baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') },
+    d28: { [url('target')]: [3000], ...controlsAt(1000, 'after') },
+  });
+  const ownPr = (over = {}) => entry({ merged_at: '2026-08-03', predicted: { type: 'rewrite' }, ...over });
+
+  it('reads the raw effect only, d28 only, no verdict, the same for both arms', async () => {
+    usual();
+    seedDraws([draw()]);
+    await run();
+    const treated = readingOf();
+    seedDraws([draw({ arm: 'holdout' })]);
+    await run();
+
+    expect(readingOf()).toEqual(treated);
+    expect(treated).toMatchObject({ measured_at: TODAY, window: W.d28, raw: { metric: 'impressions' } });
+    expect(treated.raw.log).toBeGreaterThan(0.5);
+    expect(treated).not.toHaveProperty('verdict');
+    expect(loadChanges(dir).draws[0].readings).not.toHaveProperty('d56');
+  });
+
+  it('does not count the own PR of a treated draw as overlap, but a second change of the page', async () => {
+    usual();
+    seedDraws([draw()], [ownPr()]);
+    await run();
+    expect(readingOf().raw).not.toBeNull();
+
+    seedDraws([draw()], [ownPr(), ownPr({ id: 'pr2', pr_url: 'pr2', merged_at: '2026-08-10', predicted: { type: 'faq' } })]);
+    await run();
+    expect(readingOf()).toMatchObject({ raw: null, reason: 'overlap' });
+  });
+
+  it('drops a holdout draw whose page was changed in the window, even by a PR of the same type', async () => {
+    usual();
+    seedDraws([draw({ arm: 'holdout' })], [ownPr()]);
+
+    await run();
+
+    expect(readingOf()).toMatchObject({ raw: null, reason: 'overlap' });
+  });
+
+  it('reads the floor of a quarter for a page that had traffic and has no row after, in both arms', async () => {
+    mockGsc({ baseline: { [url('target')]: [1000], ...controlsAt(1000, 'baseline') }, d28: controlsAt(1000, 'after') });
+    for (const arm of ['treated', 'holdout']) {
+      seedDraws([draw({ arm })]);
+      await run();
+      expect(readingOf().raw).toEqual({ log: -Math.log(4), missing: true });
+    }
+  });
+
+  it('reads no raw effect below the volume floor', async () => {
+    mockGsc({ baseline: { [url('target')]: [60], ...controlsAt(1000, 'baseline') }, d28: { [url('target')]: [900], ...controlsAt(1000, 'after') } });
+    seedDraws([draw()]);
+
+    await run();
+
+    expect(readingOf()).toMatchObject({ raw: null, reason: 'volume' });
+  });
+
+  it('cuts entries and draws alike by due date: the earlier one is measured with maxReadings 1', async () => {
+    usual();
+    const later = '2026-08-10';
+    seedDraws([draw()], [entry({ id: 'pr7', slug: 'other', urls: [url('other')], merged_at: later })]);
+    await run({ maxReadings: 1 });
+    expect(loadChanges(dir).draws[0].readings.d28).not.toBeNull();
+    expect(loadChanges(dir).entries[0].readings.d28).toBeNull();
+
+    mockGsc({
+      baseline: { [url('other')]: [1000], ...controlsAt(1000, 'baseline') },
+      d28: { [url('other')]: [3000], ...controlsAt(1000, 'after') },
+    });
+    seedDraws([draw({ drawn_at: later })], [entry({ id: 'pr7', slug: 'other', urls: [url('other')] })]);
+    await run({ maxReadings: 1 });
+    expect(loadChanges(dir).draws[0].readings.d28).toBeNull();
+    expect(loadChanges(dir).entries[0].readings.d28).not.toBeNull();
+  });
+});
+
 describe('measure-step: new pages', () => {
   it('stores absolute values summed over all urls, without a verdict', async () => {
     seed(entry({ id: 'pr3', kind: 'new', slug: 'fresh', urls: [url('fresh'), url('en/fresh-en')], pr_url: 'pr3' }));

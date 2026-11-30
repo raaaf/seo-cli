@@ -497,6 +497,11 @@ describe('watch: health alerts', () => {
     expect(r.state.open.find(a => a.id === 'measurement_stale').detail).toContain('a d28');
   });
 
+  it('opens measurement_stale for an overdue draw reading', () => {
+    const overdue = overdueReadings([{ slug: 'p', arm: 'treated', drawn_at: '2026-08-01', readings: { d28: null } }], '2026-09-15');
+    expect(ids(health(emptyAlerts(), { overdue }).opened)).toEqual(['measurement_stale']);
+  });
+
   it('opens no measurement_stale for a site without impressions or without overdue readings', () => {
     expect(health(emptyAlerts(), { hasImpressions: false, overdue: ['a d28'] }).opened).toEqual([]);
     expect(health(emptyAlerts(), { overdue: [] }).opened).toEqual([]);
@@ -522,6 +527,11 @@ describe('watch: health alerts', () => {
     expect(overdueReadings([entry()], '2026-09-15')).toEqual(['a d28']);
     expect(overdueReadings([entry({ readings: { d28: { verdict: 'neutral' }, d56: null } })], '2026-09-15')).toEqual([]);
     expect(overdueReadings([entry({ unmapped: true })], '2026-09-15')).toEqual([]);
+    // A draw is read once, after 28 days, and has no d56.
+    const draw = (over = {}) => ({ slug: 'p', arm: 'holdout', drawn_at: '2026-08-01', readings: { d28: null }, ...over });
+    expect(overdueReadings([draw()], '2026-09-14')).toEqual([]);
+    expect(overdueReadings([draw()], '2026-09-15')).toEqual(['p d28']);
+    expect(overdueReadings([draw({ readings: { d28: { raw: null } } })], '2026-12-01')).toEqual([]);
   });
 });
 
