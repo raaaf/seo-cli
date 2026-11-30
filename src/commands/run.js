@@ -32,12 +32,12 @@ import { track } from '../steps/track.js';
 import { measure } from '../steps/measure.js';
 import { assessAlerts } from '../steps/assess.js';
 import { activeSeasons } from '../lib/seasons.js';
-import { annotateFollowups } from '../lib/assessed-rewrite.js';
+import { annotateFollowups, counterpartPairs } from '../lib/assessed-rewrite.js';
 import { loadAlerts } from '../lib/watch.js';
 import { loadIndexStatus, isIndexed } from '../lib/index-status.js';
 import { buildQueue, nextInLine, freshDraw, DRAFT_TYPES, predictedOf } from '../lib/queue.js';
 import { revertWorseRewrites } from '../steps/revert.js';
-import { collectCandidates, engagementOf, saveQueue, reportQueue } from '../steps/queue.js';
+import { collectCandidates, heldOutSlugs, engagementOf, saveQueue, reportQueue } from '../steps/queue.js';
 import { submitFixes } from '../steps/diagnose.js';
 import { fetchLive, isLive } from '../steps/watch.js';
 
@@ -753,8 +753,8 @@ export async function runCommand(opts) {
 
       // 5. One PR per keyword, one per rewrite
       if (generatedPages.length > 0) {
-        // Sibling PRs branch from one checkout: the seasonal PR's files must not be edited by the new pages' inbound-link edits too.
-        const exclude = touchedSlugs(preparedList);
+        // Sibling PRs branch from one checkout, and a held-out page (this run's or a fresh draw's) stays untouched: the new pages' inbound-link edits skip both.
+        const exclude = [...touchedSlugs(preparedList), ...heldOut, ...heldOutSlugs(cwd, today, report.warnings, counterpartPairs(config, cwd))];
         const created = await createPRs({ generatedPages, keywordsData, config, cwd, exclude });
         report.prs.push(...created.prs.map(p => ({ url: p.url, kind: 'new', slug: p.slug })));
         report.warnings.push(...created.warnings);

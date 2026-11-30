@@ -1149,6 +1149,33 @@ describe('the action queue', () => {
       expect(prepareImprove.mock.calls[0][0].skip).toContain(slug);
     });
 
+    describe('inbound-link edits of a new page', () => {
+      const seedHoldout = (slug, daysAgo) => seedState('changes.json', {
+        version: 1, entries: [], skipped: [],
+        draws: [{ id: 'd', arm: 'holdout', slug, type: 'rewrite', drawn_at: format(new Date(Date.now() - daysAgo * 86400000)), readings: { d28: null } }],
+      });
+      beforeEach(() => {
+        discover.mockResolvedValue(keywordsData());
+        createPRs.mockResolvedValue(opened('https://github.com/o/demo/pull/1'));
+      });
+
+      it('leave a page alone whose holdout draw from an earlier run is still fresh', async () => {
+        seedHoldout('preise', 10);
+
+        await run();
+
+        expect(createPRs.mock.calls[0][0].exclude).toContain('preise');
+      });
+
+      it('may edit a page whose holdout draw is older than the window', async () => {
+        seedHoldout('preise', 80);
+
+        await run();
+
+        expect(createPRs.mock.calls[0][0].exclude).not.toContain('preise');
+      });
+    });
+
     it('draws nothing on a dry run', async () => {
       seedGscPage(slugFor(true));
 

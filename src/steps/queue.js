@@ -16,7 +16,7 @@ import { pickQuestionPage } from '../lib/questions.js';
 
 // Slugs of the holdout draws still inside their window, with their counterparts in both directions: a pick of
 // the counterpart would re-adapt the held-out page. An unreadable ledger is a warning, the run goes on.
-function heldOutSlugs(cwd, today, warnings, pairs) {
+export function heldOutSlugs(cwd, today, warnings, pairs) {
   try {
     const held = loadChanges(cwd).draws.filter(d => d.arm === 'holdout' && isFreshDraw(d, today)).map(d => d.slug);
     const linked = pairs.flatMap(p => (held.includes(p.slug) ? [p.counterpart] : held.includes(p.counterpart) ? [p.slug] : []));
