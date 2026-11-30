@@ -5,6 +5,7 @@ import { loadIndexStatus, isIndexed } from './index-status.js';
 import { loadHistory } from './index-history.js';
 import { loadPageHistory, trendOf } from './page-history.js';
 import { loadAlerts } from './watch.js';
+import { loadChanges } from './changes.js';
 
 const NEAR_PAGE1_MIN_POSITION = 8;
 const NEAR_PAGE1_MAX_POSITION = 20;
@@ -260,6 +261,40 @@ function indexSummary(dir, now, impressions28) {
   };
 }
 
+// Per arm of the pooled comparison: `drawn` draws made, `executed` treated draws with a merged entry of the
+// same slug and predicted type on or after the draw day (null for holdout, which is never changed),
+// `measured` draws with a d28 reading that carries raw data, `dropped` d28 readings discarded by reason,
+// `median_baseline` median impressions of the baselines already taken. Null without any draw.
+export function drawSummary({ entries = [], draws = [] }) {
+  if (!draws.length) return null;
+  const stats = (arm) => {
+    const own = draws.filter(d => d.arm === arm);
+    const dropped = (reason) => own.filter(d => d.readings?.d28?.raw === null && d.readings.d28.reason === reason).length;
+    const impressions = own.filter(d => d.baseline).map(d => d.baseline.impressions).sort((a, b) => a - b);
+    const mid = Math.floor(impressions.length / 2);
+    return {
+      drawn: own.length,
+      executed: arm === 'holdout' ? null : own.filter(d =>
+        entries.some(e => e.slug === d.slug && e.predicted?.type === d.type && e.merged_at >= d.drawn_at)).length,
+      measured: own.filter(d => d.readings?.d28 && d.readings.d28.raw !== null).length,
+      dropped: { overlap: dropped('overlap'), volume: dropped('volume') },
+      median_baseline: !impressions.length ? null
+        : impressions.length % 2 ? impressions[mid] : (impressions[mid - 1] + impressions[mid]) / 2,
+    };
+  };
+  return { treated: stats('treated'), holdout: stats('holdout') };
+}
+
+// A ledger that cannot be parsed reads as no draws: the dashboard only displays.
+function projectDraws(dir) {
+  try {
+    const { entries, draws } = loadChanges(dir);
+    return drawSummary({ entries, draws });
+  } catch {
+    return null;
+  }
+}
+
 // Aggregate everything the dashboard shows for one project.
 export async function projectSummary(project, { live = false, now = new Date() } = {}) {
   const kw = loadKeywords(project.path);
@@ -287,5 +322,5 @@ export async function projectSummary(project, { live = false, now = new Date() }
   const suggestions = buildSuggestions({ counts, backlog, rank, cutoff });
   const index = indexSummary(project.path, now, live && rank?.live ? rank.impressions : null);
   const traffic = trendOf(loadPageHistory(project.path));
-  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError, index, traffic };
+  return { project, updated: kw.updated, total: kw.keywords.length, counts, backlog, rank, suggestions, liveError, index, traffic, draws: projectDraws(project.path) };
 }

@@ -104,3 +104,41 @@ describe('dashboard-cmd: index table', () => {
     expect(table).toMatch(/beta\s+0\/20\s+0\.0%\s+n\/a/);
   });
 });
+
+describe('dashboard-cmd: draws table', () => {
+  const stats = (extra) => ({ drawn: 0, executed: 0, measured: 0, dropped: { overlap: 0, volume: 0 }, median_baseline: null, ...extra });
+
+  it('prints one row per arm with n/a for the holdout executed column and no row for a project without draws', async () => {
+    discoverProjects.mockReturnValue([
+      { dir: 'alpha', name: 'Alpha', config: {} },
+      { dir: 'beta', name: 'Beta', config: {} },
+    ]);
+    projectSummary.mockImplementation(async (p) => ({
+      ...summaryFor(p),
+      draws: p.dir === 'alpha'
+        ? {
+          treated: stats({ drawn: 3, executed: 2, measured: 1, dropped: { overlap: 1, volume: 0 }, median_baseline: 120 }),
+          holdout: stats({ drawn: 1, executed: null, dropped: { overlap: 0, volume: 1 } }),
+        }
+        : null,
+    }));
+
+    await dashboardCommand({});
+
+    const lines = logs.join('\n').split('\n');
+    const start = lines.findIndex(l => l.includes('DRAWS') && !l.includes('PROJECT'));
+    const table = lines.slice(start, lines.indexOf('', start)).join('\n');
+    expect(table).toMatch(/alpha\s+treated\s+3\s+2\s+1\s+1\s+0\s+120/);
+    expect(table).toMatch(/alpha\s+holdout\s+1\s+n\/a\s+0\s+0\s+1\s+n\/a/);
+    expect(table).not.toMatch(/beta/);
+  });
+
+  it('prints no DRAWS title when no project has draws', async () => {
+    discoverProjects.mockReturnValue([{ dir: 'alpha', name: 'Alpha', config: {} }]);
+    projectSummary.mockImplementation(async (p) => ({ ...summaryFor(p), draws: null }));
+
+    await dashboardCommand({});
+
+    expect(logs.join('\n')).not.toMatch(/DRAWS/);
+  });
+});

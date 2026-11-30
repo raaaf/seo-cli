@@ -132,6 +132,23 @@ function renderIndex(summaries) {
   return [chalk.bold('INDEX'), chalk.dim(head), ...lines].join('\n');
 }
 
+// One row per project and arm that has draws. "n/a" where a value does not exist (holdout is never executed).
+function renderDraws(summaries) {
+  const lines = [];
+  for (const { project, draws } of summaries) {
+    if (!draws) continue;
+    for (const arm of ['treated', 'holdout']) {
+      const s = draws[arm];
+      if (!s.drawn) continue;
+      lines.push(pad(project.dir, 16) + pad(arm, 10) + pad(s.drawn, 8) + pad(s.executed ?? 'n/a', 10) + pad(s.measured, 10) +
+        pad(s.dropped.overlap, 9) + pad(s.dropped.volume, 8) + (s.median_baseline ?? 'n/a'));
+    }
+  }
+  if (!lines.length) return null;
+  const head = pad('PROJECT', 16) + pad('ARM', 10) + pad('DRAWN', 8) + pad('EXECUTED', 10) + pad('MEASURED', 10) + pad('OVERLAP', 9) + pad('VOLUME', 8) + 'MEDIAN IMPR';
+  return [chalk.bold('DRAWS'), chalk.dim(head), ...lines].join('\n');
+}
+
 export async function dashboardCommand(opts = {}) {
   const projects = discoverProjects();
   const filtered = opts.project
@@ -155,6 +172,8 @@ export async function dashboardCommand(opts = {}) {
   console.log('\n' + renderOverview(summaries, week) + '\n');
   const index = renderIndex(summaries);
   if (index) console.log(index + '\n');
+  const draws = renderDraws(summaries);
+  if (draws) console.log(draws + '\n');
   console.log(summaries.map(renderProject).join('\n\n'));
   console.log('');
 }

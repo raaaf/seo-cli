@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { projectSummary, classifyDecay } from '../src/lib/dashboard.js';
+import { projectSummary, classifyDecay, drawSummary } from '../src/lib/dashboard.js';
 
 let path;
 beforeEach(() => { path = mkdtempSync(join(tmpdir(), 'seo-dash-')); });
@@ -182,5 +182,138 @@ describe('dashboard-summary: traffic from the page history', () => {
 
   it('is null without a page history', async () => {
     expect((await projectSummary(project(), { now: NOW })).traffic).toBeNull();
+  });
+});
+
+describe('drawSummary', () => {
+  const draw = (over = {}) => ({
+    id: 'd1', arm: 'treated', key: 'k', slug: 'a', type: 'title', urls: [],
+    drawn_at: '2026-06-10', baseline: null, readings: { d28: null }, ...over,
+  });
+  const entry = (over = {}) => ({
+    id: 'e1', kind: 'change', slug: 'a', merged_at: '2026-06-10', predicted: { type: 'title' }, ...over,
+  });
+  const reading = (over) => ({ readings: { d28: { measured_at: '2026-07-08', window: 28, ...over } } });
+
+  it('is null without draws', () => {
+    expect(drawSummary({ entries: [entry()], draws: [] })).toBeNull();
+  });
+
+  it('keeps both arms and counts the draws per arm', () => {
+    const result = drawSummary({ draws: [draw({ id: 'd1' }), draw({ id: 'd2' }), draw({ id: 'd3', arm: 'holdout' })] });
+    expect(result.treated).toMatchObject({ drawn: 2, median_baseline: null });
+    expect(result.holdout).toMatchObject({ drawn: 1, median_baseline: null });
+  });
+
+  it('gives an arm without draws zero drawn and a null median', () => {
+    const result = drawSummary({ draws: [draw()] });
+    expect(result.holdout).toEqual({ drawn: 0, executed: null, measured: 0, dropped: { overlap: 0, volume: 0 }, median_baseline: null });
+  });
+
+  describe('executed', () => {
+    it('counts an entry merged on the drawn day or later', () => {
+      const result = drawSummary({
+        draws: [draw({ id: 'd1', slug: 'a' }), draw({ id: 'd2', slug: 'b' })],
+        entries: [entry({ slug: 'a', merged_at: '2026-06-10' }), entry({ id: 'e2', slug: 'b', merged_at: '2026-06-11' })],
+      });
+      expect(result.treated.executed).toBe(2);
+    });
+
+    it.each([
+      ['merged the day before the draw', { merged_at: '2026-06-09' }],
+      ['of another slug', { slug: 'other' }],
+      ['predicting another type', { predicted: { type: 'meta' } }],
+      ['without a prediction', { predicted: undefined }],
+    ])('does not count an entry %s', (_label, over) => {
+      const result = drawSummary({ draws: [draw()], entries: [entry(over)] });
+      expect(result.treated.executed).toBe(0);
+    });
+
+    it('is null for the holdout arm even when a matching entry exists', () => {
+      const result = drawSummary({ draws: [draw({ arm: 'holdout' })], entries: [entry()] });
+      expect(result.holdout.executed).toBeNull();
+    });
+  });
+
+  describe('measured and dropped', () => {
+    it('counts a reading with raw data as measured, including a missing one, but not an unmeasured draw', () => {
+      const result = drawSummary({ draws: [
+        draw({ id: 'd1', ...reading({ raw: { log: 0.2 } }) }),
+        draw({ id: 'd2', ...reading({ raw: { log: null, missing: true } }) }),
+        draw({ id: 'd3', ...reading({ raw: null, reason: 'overlap' }) }),
+        draw({ id: 'd4', readings: { d28: null } }),
+      ] });
+      expect(result.treated.measured).toBe(2);
+    });
+
+    it('splits dropped draws by reason and ignores a draw that is not due yet', () => {
+      const result = drawSummary({ draws: [
+        draw({ id: 'd1', ...reading({ raw: null, reason: 'overlap' }) }),
+        draw({ id: 'd2', ...reading({ raw: null, reason: 'overlap' }) }),
+        draw({ id: 'd3', ...reading({ raw: null, reason: 'volume' }) }),
+        draw({ id: 'd4', ...reading({ raw: { log: 0.2 } }) }),
+        draw({ id: 'd5', readings: { d28: null } }),
+      ] });
+      expect(result.treated.dropped).toEqual({ overlap: 2, volume: 1 });
+    });
+  });
+
+  describe('median_baseline', () => {
+    const baseline = (impressions) => ({ impressions });
+
+    it('takes the middle of unsorted values per arm and skips draws without a baseline', () => {
+      const result = drawSummary({ draws: [
+        draw({ id: 'd1', baseline: baseline(30) }),
+        draw({ id: 'd2', baseline: null }),
+        draw({ id: 'd3', baseline: baseline(10) }),
+        draw({ id: 'd4', baseline: baseline(20) }),
+        draw({ id: 'd5', arm: 'holdout', baseline: baseline(100) }),
+      ] });
+      expect(result.treated.median_baseline).toBe(20);
+      expect(result.holdout.median_baseline).toBe(100);
+    });
+
+    it('averages the two middle values for an even count', () => {
+      const result = drawSummary({ draws: [40, 10, 30, 20].map((n, i) => draw({ id: `d${i}`, baseline: baseline(n) })) });
+      expect(result.treated.median_baseline).toBe(25);
+    });
+  });
+});
+
+describe('dashboard-summary: draws', () => {
+  const project = () => ({ path, dir: 'demo', name: 'Demo', config: { score_cutoff: 7 } });
+  const seedChanges = (content) => {
+    seedKeywords([]);
+    writeFileSync(join(path, 'seo/changes.json'), content, 'utf8');
+  };
+  const ledger = {
+    version: 1, updated: null, skipped: [],
+    entries: [{ id: 'e1', kind: 'change', slug: 'a', merged_at: '2026-06-10', predicted: { type: 'title' } }],
+    draws: [
+      { id: 'd1', arm: 'treated', key: 'k', slug: 'a', type: 'title', urls: [], drawn_at: '2026-06-10', baseline: { impressions: 40 }, readings: { d28: null } },
+      { id: 'd2', arm: 'holdout', key: 'k', slug: 'b', type: 'title', urls: [], drawn_at: '2026-06-10', baseline: null, readings: { d28: null } },
+    ],
+  };
+
+  it('equals the draw summary of the changes ledger', async () => {
+    seedChanges(JSON.stringify(ledger));
+    const { draws } = await projectSummary(project(), { live: false });
+    expect(draws).toEqual(drawSummary({ entries: ledger.entries, draws: ledger.draws }));
+    expect(draws.treated).toMatchObject({ drawn: 1, executed: 1, median_baseline: 40 });
+  });
+
+  it('is null without a changes ledger', async () => {
+    seedKeywords([]);
+    expect((await projectSummary(project(), { live: false })).draws).toBeNull();
+  });
+
+  it('is null for an older ledger without a draws key', async () => {
+    seedChanges(JSON.stringify({ version: 1, updated: null, entries: ledger.entries, skipped: [] }));
+    expect((await projectSummary(project(), { live: false })).draws).toBeNull();
+  });
+
+  it('is null instead of throwing when the ledger is not valid JSON', async () => {
+    seedChanges('{ not json');
+    expect((await projectSummary(project(), { live: false })).draws).toBeNull();
   });
 });

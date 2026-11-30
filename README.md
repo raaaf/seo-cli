@@ -73,7 +73,7 @@ seo run --dry-run  # preview without committing
 | `seo check <files...>` | Validate already-generated landing-page markdown (CI gate) |
 | `seo verify <files...> [--commit --branch <ref>] [--pr <n>] [--report <path>]` | Independent second fact pass (gate, `quality: strict` projects only, others print `skipped`): recomputes derived numbers, needs the statute wording for law claims and the vendor's own page for third-party prices. Patches what it can (`--commit` pushes the patch to the PR branch and prints `VERIFY_HEAD_SHA=<sha>`), writes its findings into the PR body between `<!-- seo-verify:start -->` and `<!-- seo-verify:end -->` (`--pr`), exits 3 while a finding stands |
 | `seo live-check <targets...> [--head-ref <ref>] [--wait <minutes>]` | Waits until pages answer like a deployed page (URLs, or the PR's changed files with `--head-ref`); only with `watch.check_deploy`, otherwise it passes at once. Exit 1 when still not live |
-| `seo dashboard [--live] [--project <name>] [--json]` | Cross-project overview: funnel, rankings, movers, suggestions, and an Index table (indexed share, 28-day change, last Google crawl, open alerts, with `--live` 28-day impressions) |
+| `seo dashboard [--live] [--project <name>] [--json]` | Cross-project overview: funnel, rankings, movers, suggestions, an Index table (indexed share, 28-day change, last Google crawl, open alerts, with `--live` 28-day impressions) and a Draws table (per project and arm: draws made, executed, measured, dropped by overlap or volume, median baseline impressions) |
 | `seo submit-sitemap` | (Re)submit `<base_url>/sitemap.xml` to Google Search Console |
 | `seo indexnow` | Push all sitemap URLs to IndexNow (Bing, Yandex, Seznam, Naver), using the `indexnow_key` config key |
 
@@ -193,6 +193,8 @@ exclude_terms: []       # services the site does not offer, e.g. [webflow, wix]:
                         # one are skipped before scoring, from every source
 greenfield: false       # invent keywords when GSC yields none. Off by default:
                         # an empty backlog means the topic space is covered
+learning:
+  holdout: true         # false turns the holdout draw off: every pick runs, no draws are recorded
 seasons: []             # [{ name, peak: 'MM-DD', lead_weeks: 10, keywords: [], pages: [slug] }]
                         # inside the lead window discover seeds keywords, improve rewrites pages first
                         # { name, evergreen: true, keywords: [] }: always active, no peak, no pages
@@ -254,7 +256,7 @@ The machine state goes straight to `main` (commit message `seo: state (<reason>)
 | `seo/keywords.json` | Keyword backlog and status | state commit to `main` |
 | `seo/sitemap-pending.json` | Retired, no longer written; deleted from the default branch on the next state commit | state commit to `main` |
 | `seo/improvements.json` | Which page was rewritten when, the queries behind it, its PR url and merge date | state commit to `main` |
-| `seo/changes.json` | Change ledger: every merged seo PR (new page or rewrite) with its merge date, baseline and the 28 and 56 day readings | state commit to `main` |
+| `seo/changes.json` | Change ledger: every merged seo PR (new page or rewrite) with its merge date, baseline and the 28 and 56 day readings, plus `draws` (one per drawn pick: `arm`, `slug`, `type`, `drawn_at`, `baseline`, one `d28` reading) | state commit to `main` |
 | `seo/index-status.json` | Google index coverage per sitemap URL, rewritten daily by `seo watch`; `updated` moves only when an entry does, and an `unknown` entry (quota) never replaces the previous one | state commit to `main` |
 | `seo/index-history.jsonl` | One row per day on which the index counts changed, plus a weekly heartbeat, written by `seo watch` from the live inspection: `date`, `total`, `indexed`, `crawled_not_indexed`, `discovered`, `unknown_to_google`, `other`, `last_crawl`, `crawled_30d`. Days with unchecked URLs (quota) write nothing. Crawl recency lives here because `index-status.json` keeps old `lastCrawlTime` values | state commit to `main` |
 | `seo/page-history.jsonl` | Weekly traffic from `seo watch`: per week (ending Sunday) and landing page `{ week, page, clicks, impressions, position }`, plus one `_site` row per week over the whole property. Filled up to 4 missing weeks per run out of the last 70 (newest first); the dashboard reads its 28-day trend and page movers from it | state commit to `main` |
@@ -297,6 +299,8 @@ Every merged seo PR becomes an entry in `seo/changes.json` (`id` = PR url, `kind
 - `insufficient_data` carries a reason: `volume` (target under 100 impressions before the change), `control` (fewer than 12 controls), `dispersion` (90th over 10th percentile above 4, e.g. a Google update), `overlap` (another change to the same page inside baseline or reading window; clusters are not detected), `missing` (the target had a baseline but no GSC row in the reading window, never read as zero). A target URL that maps to no landing page is marked `unmapped` and never measured; `d56` is only computed once `d28` exists.
 - Two `negative` readings with an effect (`r` over the controls' median) of at most 0.7 in `d56` set `revert_candidate: true` and add a warning. Nothing is reverted automatically.
 - The verdict is a hint, not proof: `improve` picks pages with an outlier in the data, so part of any later movement is regression to the mean. Small sites will see many `insufficient_data`.
+
+**Draws.** Search Console sourced rewrites, snippet tests and FAQ picks (not season pages) are drawn: about one in four is held out, by a hash of slug, ISO week and type. A held-out page is not changed and is not picked again, nor its counterpart, for the draw window of 70 days; the other picks run as usual. Every draw lands in `draws` of `seo/changes.json` and gets one `d28` reading, for both arms the same way: a raw effect against the rest of the site (`ln(r / site_r)`), no verdict and no controls. A draw is dropped from the reading with `raw: null` and a reason: `overlap` (another change to the page inside baseline or reading window; the treated arm's own PR does not count) or `volume` (under 100 impressions in the baseline). Draws never lead to a revert. No decision is taken from them yet: the pooled comparison in `src/lib/learning.js` is not called by the run until its backtest gate passes. `learning.holdout: false` switches the draw off.
 
 ### Run report
 
