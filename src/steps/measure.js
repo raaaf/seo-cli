@@ -8,7 +8,7 @@ import { loadIndexStatus, isIndexed } from '../lib/index-status.js';
 import { rybbitActive, landingSlugs, getRybbitStats, readingStats } from '../lib/signals/rybbit.js';
 import {
   addDays, windowsFor, isDue, normalizeUrl, urlToSlug, aggregatePages, sumMetrics, buildControls,
-  verdictFor, NONE, isOverlap, isRevertCandidate,
+  verdictFor, NONE, isOverlap, isRevertCandidate, siteTotals, rawEffect,
 } from '../lib/measure.js';
 
 const READINGS = ['d28', 'd56'];
@@ -116,8 +116,11 @@ export async function measure({ config, cwd = process.cwd(), dryRun = false, war
       baselinePages, baselineOthers, afterPages, afterOthers,
     });
     const verdict = verdictFor({ target: { before: entry.baseline, after }, controls, siteControls: fromSite });
+    // Raw effect against the rest of the site, for the pooled comparison of draws.
+    const site = siteTotals({ baselinePages, baselineOthers, afterPages, afterOthers, exclude: new Set([...touched, ...entry.urls.map(normalizeUrl)]) });
+    const raw = rawEffect({ target: { before: entry.baseline, after }, site });
 
-    return { ...reading, ...after, ...verdict, ...(fromSite ? { controls_source: 'site' } : {}) };
+    return { ...reading, ...after, ...verdict, raw, ...(fromSite ? { controls_source: 'site' } : {}) };
   }
 
   let due = 0;

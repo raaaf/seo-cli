@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  windowsFor, isDue, urlToSlug, normalizeUrl, overlayUrl, aggregatePages, quantile, selectControls, verdictFor, isOverlap, isRevertCandidate,
+  windowsFor, isDue, urlToSlug, normalizeUrl, overlayUrl, aggregatePages, quantile, selectControls, verdictFor, isOverlap, isRevertCandidate, rawEffect, siteTotals,
 } from '../src/lib/measure.js';
 
 const CONFIG = { base_url: 'https://a.de', locales: ['de'], locale: 'de', counterpart_locale: 'en', counterpart_url_prefix: '/en' };
@@ -163,6 +163,42 @@ describe('measure: verdictFor', () => {
     expect(v.effect).toBeCloseTo(v.r / v.median);
     expect(v.p10).toBeLessThan(v.median);
     expect(v.p90).toBeGreaterThan(v.median);
+  });
+});
+
+describe('measure: rawEffect', () => {
+  const p = (clicks0, imp0, clicks1, imp1) => ({ before: { clicks: clicks0, impressions: imp0 }, after: { clicks: clicks1, impressions: imp1 } });
+
+  it('is null below the volume floor of the baseline', () => {
+    expect(rawEffect({ target: p(0, 99, 0, 500), site: p(0, 1000, 0, 1000) })).toBeNull();
+    expect(rawEffect({ target: p(0, 100, 0, 500), site: p(0, 1000, 0, 1000) })).not.toBeNull();
+  });
+
+  it('is the log of the target ratio over the site ratio, both smoothed by one, on impressions below 20 clicks', () => {
+    const raw = rawEffect({ target: p(19, 199, 500, 399), site: p(0, 999, 0, 1999) });
+    expect(raw.metric).toBe('impressions');
+    expect(raw.r).toBeCloseTo(400 / 200);
+    expect(raw.site_r).toBeCloseTo(2000 / 1000);
+    expect(raw.log).toBeCloseTo(0);
+  });
+
+  it('uses clicks from 20 baseline clicks and is negative when the target falls behind the site', () => {
+    const raw = rawEffect({ target: p(20, 200, 10, 900), site: p(0, 1000, 100, 1000) });
+    expect(raw.metric).toBe('clicks');
+    expect(raw.log).toBeCloseTo(Math.log((11 / 21) / (101 / 1)));
+    expect(raw.log).toBeLessThan(0);
+  });
+});
+
+describe('measure: siteTotals', () => {
+  const m = (impressions, clicks = 0) => ({ impressions, clicks });
+  it('sums landing pages and other URLs of both windows without the excluded URLs', () => {
+    const site = siteTotals({
+      baselinePages: new Map([['a', m(100, 1)], ['t', m(1000, 10)]]), baselineOthers: new Map([['o', m(50, 2)], ['x', m(7, 7)]]),
+      afterPages: new Map([['a', m(200, 3)], ['t', m(5000, 50)]]), afterOthers: new Map([['o', m(60, 4)]]),
+      exclude: new Set(['t', 'x']),
+    });
+    expect(site).toEqual({ before: { clicks: 3, impressions: 150 }, after: { clicks: 7, impressions: 260 } });
   });
 });
 

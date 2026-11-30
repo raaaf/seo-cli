@@ -209,6 +209,36 @@ export function verdictFor({ target, controls, siteControls = false }) {
 }
 
 /**
+ * Before and after totals of the whole site (landing pages and other URLs) without the pages in
+ * `exclude` (a Set of URLs: touched pages and the target), the comparison base of `rawEffect`.
+ */
+export function siteTotals({ baselinePages, baselineOthers, afterPages, afterOthers, exclude }) {
+  const sum = (...maps) => {
+    const s = { clicks: 0, impressions: 0 };
+    for (const [url, m] of maps.flatMap(map => [...map])) {
+      if (exclude.has(url)) continue;
+      s.clicks += m.clicks;
+      s.impressions += m.impressions;
+    }
+    return s;
+  };
+  return { before: sum(baselinePages, baselineOthers), after: sum(afterPages, afterOthers) };
+}
+
+/**
+ * Raw effect of a rewrite against the whole site, no control selection: `log = ln(r / site_r)` on the
+ * metric `verdictFor` would use. `target` and `site` carry `{ before, after }`. Null below the volume floor.
+ */
+export function rawEffect({ target, site }) {
+  if (target.before.impressions < MIN_TARGET_IMPRESSIONS) return null;
+  const metric = target.before.clicks >= CLICKS_METRIC_FROM ? 'clicks' : 'impressions';
+  const ratio = (p) => (p.after[metric] + 1) / (p.before[metric] + 1);
+  const r = ratio(target);
+  const siteR = ratio(site);
+  return { metric, r, site_r: siteR, log: Math.log(r / siteR) };
+}
+
+/**
  * True when another entry for the same page (rewrite or counterpart) merged
  * inside `window`, which spans the baseline and the measurement window.
  */
