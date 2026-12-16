@@ -364,7 +364,7 @@ jobs:
               return 1
             fi
 
-            node .seo-cli/bin/seo.js check "${MD[@]}" | tee /tmp/seo-check.out
+            node .seo-cli/bin/seo.js check "${MD[@]}" --baseline "$BASE_BRANCH" | tee /tmp/seo-check.out
             CHECK_EXIT=${PIPESTATUS[0]}
 
             # Independent fact pass on the PR head. It skips itself on projects
@@ -386,7 +386,7 @@ jobs:
               git checkout -- "${MD[@]}" 2>/dev/null || true
               NEW_SHA=$(sed -n 's/^VERIFY_HEAD_SHA=//p' /tmp/seo-verify.out | tail -n 1)
               if gh pr checkout "$PR_NUM" && [ "$(git rev-parse HEAD)" = "$NEW_SHA" ]; then
-                node .seo-cli/bin/seo.js check "${MD[@]}" | tee /tmp/seo-check.out
+                node .seo-cli/bin/seo.js check "${MD[@]}" --baseline "$BASE_BRANCH" | tee /tmp/seo-check.out
                 CHECK_EXIT=${PIPESTATUS[0]}
                 [ "$CHECK_EXIT" -ne 0 ] && FACT_BLOCKED=1
               else
@@ -511,8 +511,15 @@ jobs:
                   STATUS=checks_timeout
                 fi
                 echo "Not merging PR #$PR_NUM: PR checks did not pass ($STATUS)."
-              elif gh pr merge "$PR_NUM" --squash --delete-branch --match-head-commit "$VERIFIED_SHA"; then
+              elif gh api -X PUT "repos/${{ github.repository }}/pulls/$PR_NUM/merge" \
+                     -f merge_method=squash -f sha="$VERIFIED_SHA" --silent \
+                   || [ "$(gh pr view "$PR_NUM" --json state -q .state 2>/dev/null)" = "MERGED" ]; then
+                # Merged through the API, not `gh pr merge`: that one also checks out the base branch
+                # locally and exits non-zero when the working tree is dirty, so a merged PR was
+                # reported as merge_failed and skipped the deploy, sitemap and IndexNow steps.
                 STATUS=merged
+                gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/$HEAD_REF" --silent \
+                  || echo "Branch $HEAD_REF not deleted (non-fatal)."
                 # A merge by GITHUB_TOKEN does not trigger other workflows (incl. deploy).
                 # Dispatch the deploy explicitly so the merged pages go live.
                 if gh workflow run deploy.yml --ref "$BASE_BRANCH"; then

@@ -3,7 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { checkCommand } from '../src/commands/check.js';
-import { makeValidPage } from './helpers/valid-page.js';
+import { makeValidPage, makeBody } from './helpers/valid-page.js';
+import { execFileSync } from 'child_process';
 import { makeCatalog } from './helpers/catalog.js';
 
 const loadCatalog = vi.fn();
@@ -115,5 +116,50 @@ describe('check-cmd: shop projects', () => {
     loadCatalog.mockRejectedValue(new Error('Catalog unreachable (https://shop.test/seo/catalog.json): HTTP 503'));
     await expect(checkCommand([overlay('nachteule')])).rejects.toThrow('exit:1');
     expect(logs.join('\n')).toMatch(/seo check: Catalog unreachable/);
+  });
+});
+
+describe('check-cmd: --baseline', () => {
+  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  const commitAll = () => {
+    git('add', '-A');
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'x');
+  };
+  // An em-dash in the body is an error on every project.
+  const broken = (extra = '') => makeValidPage({ body: makeBody(`Ein Satz mit Gedankenstrich — hier. ${extra}`) });
+
+  beforeEach(() => {
+    git('init', '-q', '-b', 'main');
+  });
+
+  it('does not block on an error the page already had on the baseline', async () => {
+    writeFileSync(join(dir, 'webdesign-berlin.md'), broken(), 'utf8');
+    commitAll();
+    writeFileSync(join(dir, 'webdesign-berlin.md'), broken('Neuer Absatz.'), 'utf8');
+    await checkCommand(['webdesign-berlin.md'], { baseline: 'main' });
+    const report = checkJson();
+    expect(report.ok).toBe(true);
+    expect(report.pages[0].warnings.some(w => w.startsWith('Pre-existing on main:'))).toBe(true);
+  });
+
+  it('still blocks on an error the PR introduced', async () => {
+    writeFileSync(join(dir, 'webdesign-berlin.md'), validDoc(), 'utf8');
+    commitAll();
+    writeFileSync(join(dir, 'webdesign-berlin.md'), broken(), 'utf8');
+    await expect(checkCommand(['webdesign-berlin.md'], { baseline: 'main' })).rejects.toThrow('exit:1');
+    expect(checkJson().pages[0].errors.length).toBeGreaterThan(0);
+  });
+
+  it('checks a page that is new in the PR in full', async () => {
+    writeFileSync(join(dir, 'README'), 'x', 'utf8');
+    commitAll();
+    writeFileSync(join(dir, 'webdesign-berlin.md'), broken(), 'utf8');
+    await expect(checkCommand(['webdesign-berlin.md'], { baseline: 'main' })).rejects.toThrow('exit:1');
+  });
+
+  it('blocks without --baseline, as before', async () => {
+    writeFileSync(join(dir, 'webdesign-berlin.md'), broken(), 'utf8');
+    commitAll();
+    await expect(checkCommand(['webdesign-berlin.md'])).rejects.toThrow('exit:1');
   });
 });
