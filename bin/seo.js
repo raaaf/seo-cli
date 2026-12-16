@@ -65,6 +65,7 @@ program
   .description('Validate already-generated landing-page markdown files (CI gate)')
   .argument('<files...>', 'markdown files to validate (e.g. the PR\'s changed .md files)')
   .option('--strict', 'apply the strict quality rules even without `quality: strict` in seo.config.yaml')
+  .option('--baseline <ref>', 'errors a page already had at this git ref are reported as warnings, not failures')
   .action(checkCommand);
 
 program

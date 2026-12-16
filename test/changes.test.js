@@ -19,6 +19,16 @@ const CONFIG = {
   counterpart_locale: 'en', counterpart_url_prefix: '/en',
 };
 const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
+// Merge dates inside the 90-day backfill window, relative to today, so the suite does not age out.
+const mergedAt = (days, hour) => {
+  const d = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  d.setUTCHours(hour, 0, 0, 0);
+  return d.toISOString().replace('.000Z', 'Z');
+};
+const A_ISO = mergedAt(20, 10);
+const B_ISO = mergedAt(17, 8);
+const A_DAY = A_ISO.slice(0, 10);
+const B_DAY = B_ISO.slice(0, 10);
 const KW_PR = 'https://github.com/o/r/pull/1';
 const IMP_PR = 'https://github.com/o/r/pull/2';
 
@@ -133,28 +143,28 @@ describe('sitemap resubmit after a hand merge', () => {
 describe('changes: reconcileState writes the ledger', () => {
   it('adds an entry for a merged keyword PR, urls from sitemap_slugs, and stores published_at', async () => {
     seedKeyword();
-    getPR.mockResolvedValue(merged('2026-09-02T10:00:00Z'));
+    getPR.mockResolvedValue(merged(A_ISO));
 
     await reconcile();
 
     expect(loadChanges(dir).entries).toEqual([{
       id: KW_PR, kind: 'new', slug: 'webdesign', urls: ['https://a.de/webdesign', 'https://a.de/en/web-design'],
-      pr_url: KW_PR, merged_at: '2026-09-02', baseline: null, readings: { d28: null, d56: null }, revert_candidate: false,
+      pr_url: KW_PR, merged_at: A_DAY, baseline: null, readings: { d28: null, d56: null }, revert_candidate: false,
     }]);
-    expect(loadKeywords(dir).keywords[0]).toMatchObject({ status: 'published', published_at: '2026-09-02' });
+    expect(loadKeywords(dir).keywords[0]).toMatchObject({ status: 'published', published_at: A_DAY });
   });
 
   it('adds an entry for a merged rewrite with the counterpart named by alternate', async () => {
     seedImprovement();
     mkdirSync(join(dir, 'content/de'), { recursive: true });
     writeFileSync(join(dir, 'content/de/preise.md'), '---\nslug: preise\nalternate: pricing\n---\nbody');
-    getPR.mockResolvedValue(merged('2026-09-05T08:00:00Z'));
+    getPR.mockResolvedValue(merged(B_ISO));
 
     await reconcile();
 
     const [entry] = loadChanges(dir).entries;
-    expect(entry).toMatchObject({ kind: 'rewrite', slug: 'preise', merged_at: '2026-09-05', urls: ['https://a.de/preise', 'https://a.de/en/pricing'] });
-    expect(loadImprovements(dir).entries[0].merged_at).toBe('2026-09-05T08:00:00Z');
+    expect(entry).toMatchObject({ kind: 'rewrite', slug: 'preise', merged_at: B_DAY, urls: ['https://a.de/preise', 'https://a.de/en/pricing'] });
+    expect(loadImprovements(dir).entries[0].merged_at).toBe(B_ISO);
   });
 
   it('writes no entry without a real mergedAt, the cooldown date still falls back', async () => {
@@ -170,7 +180,7 @@ describe('changes: reconcileState writes the ledger', () => {
 
   it('adds nothing twice and keeps existing readings on the second run', async () => {
     seedKeyword();
-    getPR.mockResolvedValue(merged('2026-09-02T10:00:00Z'));
+    getPR.mockResolvedValue(merged(A_ISO));
     await reconcile();
     const book = loadChanges(dir);
     book.entries[0].readings.d28 = { clicks: 7 };
@@ -188,13 +198,13 @@ describe('changes: backfill of merged PRs without an entry', () => {
   it('picks up a published keyword and an older rewrite, and keeps the real merge date', async () => {
     seedKeyword({ status: 'published' });
     seedImprovement({ merged_at: format(new Date()) });
-    getPR.mockImplementation(async ({ url }) => merged(url === KW_PR ? '2026-09-02T10:00:00Z' : '2026-09-05T08:00:00Z'));
+    getPR.mockImplementation(async ({ url }) => merged(url === KW_PR ? A_ISO : B_ISO));
 
     await reconcile();
 
     const entries = loadChanges(dir).entries;
-    expect(entries.map(e => [e.kind, e.merged_at])).toEqual([['new', '2026-09-02'], ['rewrite', '2026-09-05']]);
-    expect(loadKeywords(dir).keywords[0].published_at).toBe('2026-09-02');
+    expect(entries.map(e => [e.kind, e.merged_at])).toEqual([['new', A_DAY], ['rewrite', B_DAY]]);
+    expect(loadKeywords(dir).keywords[0].published_at).toBe(A_DAY);
   });
 
   it('records a PR merged more than 90 days ago as skipped and does not read it again', async () => {
@@ -237,18 +247,18 @@ describe('changes: backfill of merged PRs without an entry', () => {
 
   it('keeps an existing published_at', async () => {
     seedKeyword({ status: 'published', published_at: '2026-08-30' });
-    getPR.mockResolvedValue(merged('2026-09-02T10:00:00Z'));
+    getPR.mockResolvedValue(merged(A_ISO));
 
     await reconcile();
 
     expect(loadKeywords(dir).keywords[0].published_at).toBe('2026-08-30');
-    expect(loadChanges(dir).entries[0].merged_at).toBe('2026-09-02');
+    expect(loadChanges(dir).entries[0].merged_at).toBe(A_DAY);
   });
 
   it('adds the counterpart URL to a rewrite entry once the alternate is readable, without asking GitHub', async () => {
-    seedImprovement({ merged_at: '2026-09-05T08:00:00Z' });
+    seedImprovement({ merged_at: B_ISO });
     mkdirSync(join(dir, 'content/de'), { recursive: true });
-    getPR.mockResolvedValue(merged('2026-09-05T08:00:00Z'));
+    getPR.mockResolvedValue(merged(B_ISO));
     await reconcile();
     expect(loadChanges(dir).entries[0].urls).toEqual(['https://a.de/preise']);
 
@@ -268,7 +278,7 @@ describe('changes: backfill of merged PRs without an entry', () => {
     expect(loadChanges(dir).entries).toEqual([]);
     expect(warnings[0]).toMatch(/Could not read/);
 
-    getPR.mockResolvedValue(merged('2026-09-02T10:00:00Z'));
+    getPR.mockResolvedValue(merged(A_ISO));
     await reconcile();
     expect(loadChanges(dir).entries).toHaveLength(1);
   });

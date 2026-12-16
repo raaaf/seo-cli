@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from 'fs';
+import { execFileSync } from 'child_process';
 import { basename, dirname, join } from 'path';
 import chalk from 'chalk';
 import { loadKeywords } from '../lib/keywords.js';
@@ -33,6 +34,15 @@ export function wantsStrict(cwd, flag) {
     return isStrict(loadConfig(cwd));
   } catch {
     return false;
+  }
+}
+
+// The file's content at a git ref, or null when it does not exist there (a new page).
+function readAtRef(cwd, ref, file) {
+  try {
+    return execFileSync('git', ['show', `${ref}:./${file}`], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return null;
   }
 }
 
@@ -73,6 +83,39 @@ export async function checkCommand(files, opts = {}) {
   }
   const validateOpts = config ? contractOptions(config, catalog, cwd, defaultLocale(config)) : {};
 
+  // Validates one page's markdown. Shared by the PR version and the baseline version of a file.
+  const checkMarkdown = (file, markdown, { quiet = false } = {}) => {
+    if (quiet) {
+      // The baseline pass only feeds the comparison: keep its output out of the log.
+      const orig = console.log;
+      console.log = () => {};
+      try {
+        return checkMarkdown(file, markdown);
+      } finally {
+        console.log = orig;
+      }
+    }
+    const log = (...a) => console.log(...a);
+    const abs = join(cwd, file);
+    const overlay = config?.overlays ? overlayKeyOfFile(config, file) : null;
+    if (overlay) {
+      log(chalk.bold(`\nChecking ${file} (overlay ${overlay})`));
+      const { fields, error } = parseOverlay(markdown);
+      const res = error
+        ? { errors: [error], warnings: [] }
+        : validateOverlay(fields, { key: overlay, contract: config.page_contract, catalog, recipes });
+      res.errors.forEach(e => log(chalk.red(`    ✗ ${e}`)));
+      res.warnings.forEach(w => log(chalk.yellow(`    ⚠ ${w}`)));
+      return res;
+    }
+    const slug = slugFromPath(file);
+    const { parsed } = parseFrontmatter(markdown);
+    const keyword = keywordFor(slug, keywordsData, parsed);
+    log(chalk.bold(`\nChecking ${file} (keyword: "${keyword.keyword}")`));
+    const { errors, warnings } = validate(markdown, keyword, { ...strictValidateOpts({}, dirname(abs), [slug], strict), ...validateOpts });
+    return { errors, warnings };
+  };
+
   const results = [];
   for (const file of targets) {
     const abs = join(cwd, file);
@@ -81,24 +124,28 @@ export async function checkCommand(files, opts = {}) {
       continue;
     }
     const markdown = readFileSync(abs, 'utf8');
-    const overlay = config?.overlays ? overlayKeyOfFile(config, file) : null;
-    if (overlay) {
-      console.log(chalk.bold(`\nChecking ${file} (overlay ${overlay})`));
-      const { fields, error } = parseOverlay(markdown);
-      const { errors, warnings } = error
-        ? { errors: [error], warnings: [] }
-        : validateOverlay(fields, { key: overlay, contract: config.page_contract, catalog, recipes });
-      errors.forEach(e => console.log(chalk.red(`    ✗ ${e}`)));
-      warnings.forEach(w => console.log(chalk.yellow(`    ⚠ ${w}`)));
-      results.push({ file, ok: errors.length === 0, errors, warnings });
-      continue;
+    let { errors, warnings } = checkMarkdown(file, markdown);
+    errors = [...errors];
+    warnings = [...warnings];
+    // --baseline <ref>: an error the page already had on <ref> was not introduced by this PR
+    // (a seo PR touches older pages to add related_pages). It is reported, but does not block.
+    if (opts.baseline && errors.length) {
+      const before = readAtRef(cwd, opts.baseline, file);
+      if (before !== null) {
+        const old = new Set(checkMarkdown(file, before, { quiet: true }).errors);
+        const kept = [];
+        for (const e of errors) {
+          if (old.has(e)) {
+            warnings.push(`Pre-existing on ${opts.baseline}: ${e}`);
+            console.log(chalk.yellow(`    ⚠ not blocking, already on ${opts.baseline}: ${e}`));
+          } else {
+            kept.push(e);
+          }
+        }
+        errors = kept;
+      }
     }
-    const slug = slugFromPath(file);
-    const { parsed } = parseFrontmatter(markdown);
-    const keyword = keywordFor(slug, keywordsData, parsed);
-    console.log(chalk.bold(`\nChecking ${file} (keyword: "${keyword.keyword}")`));
-    const { ok, errors, warnings } = validate(markdown, keyword, { ...strictValidateOpts({}, dirname(abs), [slug], strict), ...validateOpts });
-    results.push({ file, ok, errors, warnings });
+    results.push({ file, ok: errors.length === 0, errors, warnings });
   }
 
   const failed = results.filter(r => (r.errors || []).length > 0);
