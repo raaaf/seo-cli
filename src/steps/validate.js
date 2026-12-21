@@ -13,7 +13,8 @@ const FABRICATED_PATTERNS = Object.freeze([
   /\b(in|aus) meiner praxis\b/i,
   /\bbaute ich\b/i,
   /\bein kunde (wollte|kam|bat|wünschte|fragte|brauchte)\b/i,
-  /\bfür einen (kunden|auftraggeber)\b/i,
+  // Not when the sentence addresses the reader ("du") without any "ich"/"wir" before the phrase.
+  /(?<!(?:^|[.!?\n])(?:(?!\b(?:ich|wir)\b)[^.!?\n])*\b(?:du|dir|dein\w*)\b(?:(?!\b(?:ich|wir)\b)[^.!?\n])*)\bfür einen (kunden|auftraggeber)\b/i,
   /\bin (einem|meinem) (kunden|projekt)?projekt\b/i,
 ]);
 

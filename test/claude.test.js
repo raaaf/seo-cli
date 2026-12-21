@@ -270,6 +270,19 @@ describe('claude-complete', () => {
     expect(stream).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps every paused assistant turn when a request pauses twice', async () => {
+    const paused = (text) => ({ ...reply(text), stop_reason: 'pause_turn' });
+    stream.mockReturnValueOnce(streamsTo(paused('first pause')))
+      .mockReturnValueOnce(streamsTo(paused('second pause')))
+      .mockReturnValueOnce(streamsTo({ ...reply('done'), stop_reason: 'end_turn' }));
+    await complete({ system: 's', prompt: 'p', webSearch: true });
+    expect(stream.mock.calls[2][0].messages).toEqual([
+      { role: 'user', content: 'p' },
+      { role: 'assistant', content: reply('first pause').content },
+      { role: 'assistant', content: reply('second pause').content },
+    ]);
+  });
+
   it('routes a non-batch Opus call through the beta client with fallbacks and high effort', async () => {
     betaStream.mockReturnValue(streamsTo(reply('opus text')));
     const text = await complete({ system: 's', prompt: 'p', model: MODELS.generate });

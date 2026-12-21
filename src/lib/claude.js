@@ -290,8 +290,11 @@ export async function complete({
 
       // The server-side search loop caps out at 10 iterations and returns
       // stop_reason "pause_turn"; resending the assistant turn resumes it.
+      // Each further pause appends to the earlier paused turns, which stay unmodified.
+      let history = messages;
       for (let resume = 0; res.stop_reason === 'pause_turn' && resume < MAX_PAUSE_RESUMES; resume++) {
-        const resumeParams = buildParams({ model, maxTokens, system, messages: [...messages, { role: 'assistant', content: res.content }], thinking, outputConfig, tools });
+        history = [...history, { role: 'assistant', content: res.content }];
+        const resumeParams = buildParams({ model, maxTokens, system, messages: history, thinking, outputConfig, tools });
         res = await streamMessage(resumeParams, { useFallback, requestedModel: model });
         assertNotTruncated(res, maxTokens);
         assertNotRefused(res);
