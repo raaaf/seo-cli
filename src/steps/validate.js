@@ -13,10 +13,14 @@ const FABRICATED_PATTERNS = Object.freeze([
   /\b(in|aus) meiner praxis\b/i,
   /\bbaute ich\b/i,
   /\bein kunde (wollte|kam|bat|wünschte|fragte|brauchte)\b/i,
-  // Not when the sentence addresses the reader ("du") without any "ich"/"wir" before the phrase.
-  /(?<!(?:^|[.!?\n])(?:(?!\b(?:ich|wir)\b)[^.!?\n])*\b(?:du|dir|dein\w*)\b(?:(?!\b(?:ich|wir)\b)[^.!?\n])*)\bfür einen (kunden|auftraggeber)\b/i,
   /\bin (einem|meinem) (kunden|projekt)?projekt\b/i,
 ]);
+
+// "für einen Kunden" is a client story unless its sentence is about the reader:
+// a reader word and no first-person word anywhere in it.
+const CLIENT_PHRASE = /\bfür einen (kunden|auftraggeber)\b/i;
+const READER_WORD = /^(du|dir|dich|dein.*|euch|euer.*|eure.*)$/i;
+const FIRST_PERSON_WORD = /^(ich|wir|uns|unser.*|mein.*|mir|mich)$/i;
 
 // Recurring content slips the model reintroduces despite explicit prompt rules:
 // anglicisms with established German equivalents, stale brand names, and outdated
@@ -128,6 +132,18 @@ const STATISTIC = new RegExp([
 export function unsourcedStatisticSentences(text) {
   if (HAS_LINK.test(text)) return [];
   return text.split(/(?<=[.!?])\s+(?=[A-ZÄÖÜ])/).filter(sentence => STATISTIC.test(sentence));
+}
+
+/** The client phrase of the first sentence that does not clearly speak about the reader, or null. */
+function clientStoryPhrase(text) {
+  for (const sentence of text.split(/(?<=[.!?])\s+|\n/)) {
+    const match = sentence.match(CLIENT_PHRASE);
+    if (!match) continue;
+    const words = sentence.match(/\p{L}+/gu);
+    const aboutReader = words.some(w => READER_WORD.test(w)) && !words.some(w => FIRST_PERSON_WORD.test(w));
+    if (!aboutReader) return match[0];
+  }
+  return null;
 }
 
 /** Body paragraphs, tldr and FAQ answers: the text a figure can hide in. */
@@ -306,6 +322,8 @@ export function validate(markdown, keyword, opts = {}) {
       errors.push(`Fabricated claim detected: "${body.match(pattern)?.[0]}"`);
     }
   }
+  const clientStory = clientStoryPhrase(body);
+  if (clientStory) errors.push(`Fabricated claim detected: "${clientStory}"`);
 
   // Recurring content slips (anglicisms, stale brands/facts). Scan frontmatter +
   // body so issues inside FAQ/meta fields are caught too. Strip URLs, relative

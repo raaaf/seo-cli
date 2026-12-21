@@ -107,8 +107,17 @@ Webdesign Berlin ist wichtig. Zahlen: 1 2 3 4 5.`;
     expect(errors.some(e => e.includes('Fabricated claim'))).toBe(false);
   });
 
+  it('does not read "für einen Auftraggeber" about the reader ("dich") as a fabricated claim', () => {
+    const sentence = 'Wenn dich jemand für einen Auftraggeber bucht, stellst du die Rechnung an ihn.';
+    const { errors } = validate(makeValid({ body: makeBody(sentence) }), KW);
+    expect(errors.some(e => e.includes('Fabricated claim'))).toBe(false);
+  });
+
   it.each([
     'Ich habe für einen Auftraggeber eine Ablage gebaut.',
+    'Für einen Kunden habe ich dir hier ein Beispiel gebaut.',
+    'Du siehst hier, was unser Team für einen Kunden umgesetzt hat.',
+    'Die Agentur setzte das für einen Kunden in Hamburg um.',
     'Für einen Kunden entstand eine neue Ablage.',
     'Wie du weißt, habe ich das so gelöst. Für einen Kunden entstand eine Ablage.',
   ])('still flags the client story "%s"', (sentence) => {

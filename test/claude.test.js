@@ -283,6 +283,19 @@ describe('claude-complete', () => {
     ]);
   });
 
+  it('throws when the turn is still paused after the last resume', async () => {
+    stream.mockReturnValue(streamsTo({ ...reply('searching...'), stop_reason: 'pause_turn' }));
+    await expect(complete({ system: 's', prompt: 'p', webSearch: true }))
+      .rejects.toThrow(/did not finish after 3 resumes/);
+    expect(stream).toHaveBeenCalledTimes(4); // 1 + MAX_PAUSE_RESUMES
+  });
+
+  it('throws on schema_enforcement_failed instead of parsing the answer', async () => {
+    stream.mockReturnValue(streamsTo({ ...reply('not the schema'), stop_reason: 'schema_enforcement_failed' }));
+    await expect(complete({ system: 's', prompt: 'p', json: true, schema: { type: 'object' } }))
+      .rejects.toThrow(/did not conform to the output schema/);
+  });
+
   it('routes a non-batch Opus call through the beta client with fallbacks and high effort', async () => {
     betaStream.mockReturnValue(streamsTo(reply('opus text')));
     const text = await complete({ system: 's', prompt: 'p', model: MODELS.generate });

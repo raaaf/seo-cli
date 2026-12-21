@@ -300,6 +300,13 @@ export async function complete({
         assertNotRefused(res);
       }
 
+      if (res.stop_reason === 'pause_turn') {
+        throw new Error(`Claude's web-search turn did not finish after ${MAX_PAUSE_RESUMES} resumes (stop_reason: pause_turn)`);
+      }
+      if (res.stop_reason === 'schema_enforcement_failed') {
+        throw new Error('Claude\'s answer did not conform to the output schema (stop_reason: schema_enforcement_failed)');
+      }
+
       // With web search the answer is the LAST text block: earlier ones narrate
       // the searches. Without tools there is only one.
       const textBlocks = res.content.filter((b) => b.type === 'text');
