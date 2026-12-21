@@ -1,0 +1,34 @@
+---
+paths:
+  - "src/lib/diagnose.js"
+  - "src/lib/recrawl.js"
+  - "src/lib/content-owners.js"
+  - "src/steps/diagnose.js"
+  - "src/steps/assess.js"
+  - "src/prompts/assess.md"
+  - "test/diagnose.test.js"
+  - "test/diagnose-step.test.js"
+  - "test/assess.test.js"
+  - "test/content-owners.test.js"
+---
+# diagnose and assess
+
+- **diagnose** (`src/lib/diagnose.js`, `src/steps/diagnose.js`) and **assess** (`src/steps/assess.js`, prompt `src/prompts/assess.md`): index alerts explain themselves.
+- `seo watch` runs `diagnoseAlerts` after `evaluateWatch` (and after a first `saveAlerts`) with the `entries` of `checkIndexStatus`, none when the index check failed.
+- For at most 10 distinct URLs (round-robin across the open alerts) of the open `deindexed`/`site_not_indexed` alerts it fetches the page as Googlebot (`fetchForDiagnosis`, `safeFetch`, 10 s timeout, `Accept-Language`) and `robots.txt` once, and `diagnoseUrl` (pure) returns finding codes with a fixed English `fix` text.
+- `cause` is `technical` when a live code with that effect applies, else `unknown` (5xx, 401/403/429, failed fetch, missing or `unknown` inspection entry), else `clean`; Google hints (`google_canonical_other`, `robots_blocked`, `google_fetch_failed`, `soft_404`, from the stored `googleCanonical`/`pageFetchState`) never decide, since they can linger until the next crawl.
+- The diagnosis is merged into the alert object (`opened` and `open` share it; `assessment` and `resubmitted_at` stay).
+- An `unknown` result keeps the old diagnosis, a changed `cause`/`codes` needs two runs in a row (`pending_codes`), the first diagnosis counts at once, and `checked_at`/`urls` move only on a change, so quiet days do not commit.
+- The first diagnosis of an alert that was already open and a later change of it land in `report.alerts.updated` (an alert opened in the same run is listed only under `opened`) and makes the status `alert`.
+- A `clean` alert without `resubmitted_at` triggers `submitFixes` (sitemap via `submitSitemap`, IndexNow with `indexnow_key`) once per run, at most every 7 days (`last_resubmit`), never in a dry run. Diagnosis and resubmit failures are warnings, never errors.
+- `watch()` takes injectable `diagnose` and `submit` so tests stay off the network.
+- `seo run` calls `assessAlerts` right after `measure`: for `clean` alerts without `assessment` or older than 28 days, `site_not_indexed` first, at most 3 Sonnet calls (alerts with the `no_text` hint are skipped with a warning; a result without actions is a failed call, nothing saved; page text of the first URL in an untrusted block), stored as `alert.assessment` after stripping markup and URLs; a dry run only prints, a failure is a warning, `BudgetExceededError` propagates.
+- The assessment is written in German for the owner and receives the seo PRs merged in the last 56 days (`changes.json`) as `recent_changes`; the assessment also gets `today`, and a change flagged `revert_candidate` is marked in that list; `seo run` and `seo watch` reports carry `site` (`siteInfo` in `lib/config.js`).
+- The assessment waits for a recrawl: an alert is not assessed while its newest `changes.json` merge is less than 28 days old and no URL of the alert has a `lastCrawlTime` after that merge day.
+- The last change is per alert (entries whose `urls` contain one of the alert's URLs, slashes trimmed), except for `site_not_indexed`, which takes the newest merge of all.
+- Because the stored crawl times lag, a waiting alert re-inspects its URLs live (injectable `inspect`, at most 10 URLs, one call per waiting alert, nothing written to `index-status.json`; a failure is the warning `Assessment: live crawl check failed for <id>` and the alert keeps waiting); the 28-day bound stays.
+- Waiting alerts land in `report.assessments_waiting`.
+- The prompt also gets the same-host links of the page and of the home page as `page_links` (`internalLinks`) and the target repo's commit subjects of the last 56 days as `recent_commits` (`git log -n 300` filtered afterwards, no `seo:`/`[skip ci]` commits, at most 30; links and commits are fenced as untrusted blocks, `internalLinks` drops only known asset extensions, a failed home fetch warns and is noted in the list; the workflow checks out with `fetch-depth: 200`).
+- `report.assessments` goes to the notify payload (`seo-reusable.yml`). `assessments_waiting` goes there too.
+- **Content owners** (`content_owners: [{ name, paths }]`, `src/lib/content-owners.js`, default `[]`): when every URL of an alert sits under one owner's path prefixes (`/shop/` covers `/shop` and `/shop/x`, not `/shopping`), the prompt says that person writes the page text and the schema asks for `audience` (`content`/`site`) per action; the assessment then carries `content_owner` and each action its `audience` (missing or invalid = `site`), so the notify mail lists the `content` actions in a block to forward.
+- Without a matching owner prompt, schema and result are unchanged.

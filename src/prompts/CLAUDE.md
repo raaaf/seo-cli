@@ -1,24 +1,10 @@
 # src/prompts: prompt templates
 
-Cross-cutting rules: root `CLAUDE.md`. The steps that fill these templates: `src/steps/CLAUDE.md`.
+Cross-cutting rules: root `CLAUDE.md`. The steps that fill these templates: `.claude/rules/steps-*.md`.
 
 `src/prompts/` contains markdown templates with `{{placeholder}}` substitution via `lib/template.js#fillTemplate` (single-pass, no templating engine). Untrusted external data (SerpAPI titles/snippets, GSC queries, fetched site copy) is wrapped in `<<<UNTRUSTED_*_START>>>` / `<<<UNTRUSTED_*_END>>>` markers inside the templates so the model treats it as data, not instructions:
 
-- `score.md` — keyword scoring, returns JSON
-- `greenfield.md` — keyword discovery without GSC data (only used when `greenfield: true`)
-- `review.md` — fact check with web search, returns findings as JSON
-- `assess.md`: content assessment of an index alert whose live fetch is clean, returns `likely_causes` and `actions` as JSON
-- `link-judge.md`: topic judge for inbound links (Haiku 5.5), returns `judgments` as JSON
-- `improve.md` — rewrite of an existing page against its real GSC queries
-- `overlay.md`: shop product/category meta title, description and intro, returns JSON (`meta_title`, `meta_description`, `intro`)
-- `recipe-overlay.md`: recipe page meta title, description, intro and "Gut zu wissen" notes, returns JSON (`meta_title`, `meta_description`, `intro`, `notes`)
-- `snippet.md`: meta title and description test of `src/steps/snippet.js`, returns JSON (`meta_title`, `meta_description`)
-- `questions.md`: FAQ answers to question and purchase searches of `src/steps/questions.js`, returns JSON (`entries` with `queries`, `replaces`, `q`, `a`, plus `counterpart_q`/`counterpart_a` when the page has a counterpart; `skipped` with `query`, `reason`)
-- `verify.md`: the gate's independent second fact pass (`src/steps/verify.js`)
-- `_gsc-guardrail.md`: shared Search Console guardrail, read by `discover.js`, `improve.js`, `snippet.js`, `questions.js` and `overlay.js` into `{{gsc_guardrail}}`
-- `generate.md` — full page generation (used with Opus)
-- `counterpart.md` — counterpart-locale page adaptation (used with Opus, see Counterpart-locale support below)
-- `style-default.md` — built-in writing style guide, used when `config.style_doc` is null
+- `greenfield.md` is only used when `greenfield: true`; `_gsc-guardrail.md` is the shared Search Console guardrail, read by `discover.js`, `improve.js`, `snippet.js`, `questions.js` and `overlay.js` into `{{gsc_guardrail}}`; `style-default.md` applies when `config.style_doc` is null
 
 `docs/eval/2026-10-20-score-labels.json`: owner-labelled keywords for re-checking `score_cutoff` after score prompt changes.
 
