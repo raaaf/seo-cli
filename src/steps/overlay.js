@@ -8,7 +8,7 @@ import { fillTemplate } from '../lib/template.js';
 import { format, isoWeek } from '../lib/date.js';
 import { SEO_THRESHOLDS } from '../lib/seo-thresholds.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
-import { loadCatalog, formatShipping } from '../lib/catalog.js';
+import { loadCatalog, formatShipping, overlayFullyOwned } from '../lib/catalog.js';
 import { loadRecipeCatalog, findRecipe, describeRecipe, numbersNotInRecipe } from '../lib/recipe-catalog.js';
 import { loadImprovements, saveImprovements, recordImprovement, slugsInCooldown, overlayKey, parseOverlayKey } from '../lib/improvements.js';
 import { urlToSlug } from '../lib/measure.js';
@@ -177,7 +177,7 @@ export function selectOverlayPage({ rows, config, cooldown = new Set(), catalog 
   const byKey = new Map();
   for (const row of rows) {
     const page = urlToSlug(row.url, config, {});
-    if (!page?.overlay || cooldown.has(page.slug) || (catalog && !inCatalog(page.slug, catalog))) continue;
+    if (!page?.overlay || cooldown.has(page.slug) || (catalog && (!inCatalog(page.slug, catalog) || overlayFullyOwned(catalog, page.slug)))) continue;
     const key = page.slug;
     const entry = byKey.get(key) ?? { slug: key, impressions: 0, clicks: 0, bestPosition: Infinity, queries: [] };
     entry.impressions += row.impressions;
@@ -198,12 +198,12 @@ export function selectOverlayPage({ rows, config, cooldown = new Set(), catalog 
 /** Start mode: no GSC row of a shop product page in the window, so there is nothing to rank by. */
 export const isStartMode = (rows) => !rows.some(r => /^[^?#]*\/shop\//.test(String(r.url)));
 
-/** First catalog product (catalog order) without an overlay file and not rewritten recently. */
+/** First catalog product (catalog order) without an overlay file, not rewritten recently, and not fully set by the shop itself. */
 export function pickStartTarget({ config, catalog, cwd, cooldown }) {
   const product = catalog.products.find(p => {
     const key = overlayKey('product', p.slug);
     const file = overlayFilePath(config, key);
-    return file && !cooldown.has(key) && !existsSync(join(cwd, file));
+    return file && !cooldown.has(key) && !overlayFullyOwned(catalog, key) && !existsSync(join(cwd, file));
   });
   if (!product) return null;
   return {
@@ -372,6 +372,10 @@ export async function prepareOverlay({ config, cwd = process.cwd(), rows = [], c
   let target = givenTarget;
   if (target && parseOverlayKey(target.slug)?.type === 'recipe' && !findRecipe(recipes, parseOverlayKey(target.slug).id)) {
     console.log(chalk.yellow(`  Overlay skipped: ${target.slug} is not in the recipe catalog`));
+    return null;
+  }
+  if (target && catalog && overlayFullyOwned(catalog, target.slug)) {
+    console.log(chalk.yellow(`  Overlay skipped: the shop sets every field of ${target.slug} itself, an overlay would not show`));
     return null;
   }
   if (!target && catalog && wantsShop) {

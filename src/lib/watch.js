@@ -277,7 +277,8 @@ function alertHelpers(next, today) {
  * `liveChecks` is `[{ key, url, ok }]` for merged pages and overlays that should be live, or
  * null when deploy checks are off (alerts left alone). `ok: null` means the check could not
  * decide (server error, fetch failure) and changes nothing; `removed: true` (the file left the
- * repo) resolves the alert with reason `removed`. An open alert stays open until a check
+ * repo) resolves the alert with reason `removed`, `shadowed: true` (an overlay whose every field the
+ * site sets itself, see `isLive`) with reason `shadowed`. An open alert stays open until a check
  * succeeds, so the caller keeps listing it after its PR left the check window. State: `deploy_pending[key]`, present only while a check is pending.
  *
  * `bing` is null when Bing does not know the site (state and alerts untouched), `{ disabled: true }` when Bing is off or has
@@ -345,11 +346,11 @@ export function evaluateWatch(state, { today, entries, traffic, liveChecks = nul
   if (liveChecks) {
     const pending = { ...(next.deploy_pending ?? {}) };
     const listed = new Set(liveChecks.map(c => c.key));
-    for (const { key, url, ok, removed } of liveChecks) {
+    for (const { key, url, ok, removed, shadowed } of liveChecks) {
       const id = `not_deployed:${key}`;
-      if (removed) {
+      if (removed || shadowed) {
         delete pending[key];
-        close(id, 'removed');
+        close(id, removed ? 'removed' : 'shadowed');
         continue;
       }
       if (ok === null) continue;

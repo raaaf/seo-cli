@@ -467,6 +467,42 @@ describe('watch-step: deploy checks', () => {
     expect(report.alerts.opened.map(a => a.id)).toEqual(['not_deployed:product:nachteule']);
   });
 
+  const seedFullOverlay = () => {
+    mkdirSync(join(dir, 'content/seo/products'), { recursive: true });
+    writeFileSync(join(dir, 'content/seo/products/nachteule.md'), '---\nmeta_title: neuer titel\nmeta_description: Neue Beschreibung, die es gibt.\nintro: Ein neues Intro für die Nachteule.\n---\n');
+  };
+  const SHOP = { ...ON, catalog_url: 'https://a.de/seo/catalog.json' };
+  const catalogWith = (own) => vi.fn(async () => ({ products: [{ slug: 'nachteule', own_seo_fields: own }] }));
+  const shopCheck = (day, extra) => go(`2026-10-${String(day).padStart(2, '0')}`, { config: SHOP, now: at(day), ...extra });
+  const OLD_PAGE = { 'https://a.de/shop/nachteule': { status: 200, html: '<title>alter titel</title><meta name="description" content="Alte Beschreibung"><p>Altes Intro.</p>' } };
+
+  it('counts an overlay as live when its description or intro shows, even with the shop\'s own title', async () => {
+    seedFullOverlay();
+    const html = '<title>eigener titel</title><meta name="description" content="Alt"><p>Ein neues Intro f&uuml;r die Nachteule.</p>'.replace('f&uuml;r', 'für');
+    const extra = { listPRs: prs(OVERLAY_PR), loadShopCatalog: catalogWith(['meta_title']), fetchPage: pages({ 'https://a.de/shop/nachteule': { status: 200, html } }) };
+    await shopCheck(8, extra);
+    expect((await shopCheck(9, extra)).alerts.opened).toEqual([]);
+  });
+
+  it('opens no not_deployed for an overlay whose every field the shop sets itself, and closes an open one as shadowed', async () => {
+    seedFullOverlay();
+    const stale = { listPRs: prs(OVERLAY_PR), loadShopCatalog: catalogWith([]), fetchPage: pages(OLD_PAGE) };
+    await shopCheck(8, stale);
+    expect((await shopCheck(9, stale)).alerts.opened.map(a => a.id)).toEqual(['not_deployed:product:nachteule']);
+    const owned = { listPRs: prs(OVERLAY_PR), loadShopCatalog: catalogWith(['meta_title', 'meta_description', 'intro']), fetchPage: vi.fn() };
+    const report = await shopCheck(10, owned);
+    expect(report.alerts.resolved).toMatchObject([{ id: 'not_deployed:product:nachteule', reason: 'shadowed' }]);
+    expect(owned.fetchPage).not.toHaveBeenCalled();
+  });
+
+  it('compares every field when the catalog is unreachable, with a warning', async () => {
+    seedFullOverlay();
+    const extra = { listPRs: prs(OVERLAY_PR), loadShopCatalog: vi.fn(async () => { throw new Error('HTTP 503'); }), fetchPage: pages(OLD_PAGE) };
+    const first = await shopCheck(8, extra);
+    expect(first.warnings).toContain('Deploy check without catalog: HTTP 503');
+    expect((await shopCheck(9, extra)).alerts.opened.map(a => a.id)).toEqual(['not_deployed:product:nachteule']);
+  });
+
   it('skips an overlay whose file is not on disk', async () => {
     const fetchPage = vi.fn();
     await check(8, { listPRs: prs(OVERLAY_PR), fetchPage });

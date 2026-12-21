@@ -188,6 +188,19 @@ describe('overlay: start target and prepareOverlay', () => {
     expect(start(new Set(['product:nachteule'])).slug).toBe('product:kaffee-first');
   });
 
+  it('skips a product whose every seo field the shop sets itself, not one with some', () => {
+    const owned = { ...catalog, products: catalog.products.map((p, i) => ({ ...p, own_seo_fields: i === 0 ? ['meta_title', 'meta_description', 'intro'] : ['meta_title'] })) };
+    const pick = pickStartTarget({ config: CONFIG, catalog: owned, cwd: dir, cooldown: new Set() });
+    expect(pick.slug).toBe(`product:${catalog.products[1].slug}`);
+  });
+
+  it('writes no overlay for a given target whose every field the shop sets itself', async () => {
+    const owned = { ...catalog, products: catalog.products.map(p => ({ ...p, own_seo_fields: ['meta_title', 'meta_description', 'intro'] })) };
+    const prepared = await prepareOverlay({ config: CONFIG, cwd: dir, catalog: owned, target: { slug: `product:${catalog.products[0].slug}`, reason: 'x' } });
+    expect(prepared).toBeNull();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
   it('returns null when every product has an overlay', () => {
     for (const p of catalog.products) seedOverlay(p.slug);
     expect(start()).toBeNull();

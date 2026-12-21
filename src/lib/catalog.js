@@ -60,6 +60,24 @@ export async function loadCatalog(config, { fetchImpl = safeFetch } = {}) {
   return catalog;
 }
 
+/** The three fields an overlay file sets. */
+export const OVERLAY_FIELDS = ['meta_title', 'meta_description', 'intro'];
+
+/**
+ * Overlay fields the shop sets itself for a product key (`own_seo_fields` in the catalog): the shop's
+ * value wins over the overlay file, so the overlay never shows for them. Empty for other keys, without
+ * a catalog, or for a catalog that does not report it.
+ */
+export function ownOverlayFields(catalog, key) {
+  const [type, id] = String(key).split(/:(.*)/s);
+  if (type !== 'product' || !catalog?.products) return [];
+  const own = catalog.products.find(p => p.slug === id)?.own_seo_fields;
+  return Array.isArray(own) ? OVERLAY_FIELDS.filter(f => own.includes(f)) : [];
+}
+
+/** True when the shop sets every overlay field itself, so an overlay file for the key would change nothing. */
+export const overlayFullyOwned = (catalog, key) => ownOverlayFields(catalog, key).length === OVERLAY_FIELDS.length;
+
 /** The shop-wide shipping fact as one line. */
 export function formatShipping(catalog) {
   return `shipping: ${(catalog.shipping.cents / 100).toFixed(2).replace('.', ',')} EUR, delivery ${catalog.shipping.delivery}`;
