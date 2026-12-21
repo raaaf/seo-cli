@@ -8,6 +8,7 @@ import { urlToSlug, addDays, overlayUrl } from '../lib/measure.js';
 import { safeFetch } from '../lib/safe-fetch.js';
 import { listRecentlyMergedSeoPRs } from '../lib/github.js';
 import { parseOverlayKey } from '../lib/improvements.js';
+import { loadCatalog, ownOverlayFields } from '../lib/catalog.js';
 import { overlayFilePath, overlayKeyOfFile, parseOverlay } from './overlay.js';
 import { loadIndexStatus } from '../lib/index-status.js';
 import { appendHistory, summarize } from '../lib/index-history.js';
@@ -69,10 +70,20 @@ const pageTitle = (html) => {
   return raw.replace(/&(?:amp|lt|gt|quot|nbsp|#0?39);/g, m => ENTITIES[m]).replace(/\s+/g, ' ').trim();
 };
 
+const decode = (text) => text.replace(/&(?:amp|lt|gt|quot|nbsp|#0?39);/g, m => ENTITIES[m]).replace(/\s+/g, ' ').trim();
+const metaDescription = (html) => {
+  const m = html.match(/<meta\s+name=["']description["']\s+content=(?:"([^"]*)"|'([^']*)')/i);
+  return decode(m?.[1] ?? m?.[2] ?? '');
+};
+const squish = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+
 // Is this change live? true/false, or null when the answer does not decide (5xx, 403, missing local file).
-// A new page counts as live once a HEAD answers below 400 (404 is the "not deployed" answer); an overlay
-// is only live when the page title carries the overlay's meta_title, because the page itself existed before.
-export async function isLive(entry, { config, cwd, fetchPage }) {
+// A new page counts as live once a HEAD answers below 400 (404 is the "not deployed" answer). An overlay
+// is live when the page shows one of its fields (meta_title in the title, meta_description as meta
+// description, intro in the page), because the page itself existed before. `ownFields` are the fields
+// the site sets itself (shop catalog `own_seo_fields`): they win over the file, so they are not
+// compared, and an overlay whose every field is the site's own is 'shadowed': no deploy brings it live.
+export async function isLive(entry, { config, cwd, fetchPage, ownFields = [] }) {
   const key = parseOverlayKey(entry.slug);
   if (!key) {
     const { status } = await fetchPage(entry.urls[0], { method: 'HEAD' });
@@ -81,11 +92,17 @@ export async function isLive(entry, { config, cwd, fetchPage }) {
   const file = overlayFilePath(config, entry.slug);
   const path = file && join(cwd, file);
   if (!path || !existsSync(path)) return null;
-  const title = parseOverlay(readFileSync(path, 'utf8')).fields.meta_title;
-  if (typeof title !== 'string' || !title) return null;
+  const { fields } = parseOverlay(readFileSync(path, 'utf8'));
+  const own = new Set(ownFields);
+  const value = (field) => (own.has(field) ? '' : squish(fields[field]));
+  const [title, description, intro] = [value('meta_title'), value('meta_description'), value('intro')];
+  if (!title && !description && !intro) return ['meta_title', 'meta_description', 'intro'].some(f => own.has(f) && squish(fields[f])) ? 'shadowed' : null;
   const { status, html } = await fetchPage(entry.urls[0], { method: 'GET' });
   if (status === 404) return false;
-  return status < 400 ? pageTitle(html).includes(title) : null;
+  if (status >= 400) return null;
+  return Boolean((title && pageTitle(html).includes(title))
+    || (description && metaDescription(html) === description)
+    || (intro && decode(html.replace(/<[^>]+>/g, ' ')).includes(intro)));
 }
 
 // What a merged seo PR should have put live, from its changed files: a new landing page (`seo/new/`)
@@ -118,7 +135,7 @@ function hasLocalFile(key, config, cwd) {
 // `liveChecks` for evaluateWatch: seo PRs of the repo merged between 14 days and 24 hours ago, read from
 // GitHub (the watcher must see a missed deploy within days, the ledger only fills weekly). Null unless
 // `watch.check_deploy` is on. A fetch that fails decides nothing and is a warning; a GitHub error throws.
-async function checkDeploys({ config, cwd, now, warnings, fetchPage, listPRs, openAlerts }) {
+async function checkDeploys({ config, cwd, now, warnings, fetchPage, listPRs, openAlerts, loadShopCatalog = loadCatalog }) {
   if (!config.watch?.check_deploy) return null;
   const since = new Date(now - DEPLOY_CHECK_UNTIL_DAYS * DAY_MS).toISOString();
   const until = new Date(now - DEPLOY_CHECK_FROM_HOURS * HOUR_MS).toISOString();
@@ -133,9 +150,19 @@ async function checkDeploys({ config, cwd, now, warnings, fetchPage, listPRs, op
     if (!hasLocalFile(key, config, cwd)) checks.push({ key, url: alert.detail, ok: null, removed: true });
     else targets.set(key, { key, url: alert.detail });
   }
+  // The shop's own SEO fields win over an overlay file; the catalog names them. Unreachable: compare every field.
+  let catalog = null;
+  if (config.catalog_url && [...targets.keys()].some(key => parseOverlayKey(key)?.type === 'product')) {
+    try {
+      catalog = await loadShopCatalog(config);
+    } catch (e) {
+      warnings.push(`Deploy check without catalog: ${e.message}`);
+    }
+  }
   for (const { key, url } of targets.values()) {
     try {
-      checks.push({ key, url, ok: await isLive({ slug: key, urls: [url] }, { config, cwd, fetchPage }) });
+      const live = await isLive({ slug: key, urls: [url] }, { config, cwd, fetchPage, ownFields: ownOverlayFields(catalog, key) });
+      checks.push(live === 'shadowed' ? { key, url, ok: null, shadowed: true } : { key, url, ok: live });
     } catch (e) {
       warnings.push(`Deploy check of ${url} failed: ${e.message}`);
       checks.push({ key, url, ok: null });
@@ -433,7 +460,7 @@ function lastRunDate(cwd) {
  * report: `status` is `failed`, `alert` (something opened), `resolved` (only
  * resolutions) or `watch_ok`.
  */
-export async function watch({ config, cwd = process.cwd(), dryRun = false, today = format(new Date()), diagnose = diagnoseAlerts, submit = submitFixes, fetchPage = fetchLive, listPRs = listRecentlyMergedSeoPRs, now = Date.now(), bingApi = { getUserSites, getCrawlIssues, getUrlInfo, isCrawled }, fetchBot = fetchAsBot, crawlDeadlineMs = CRAWL_DEADLINE_MS, measureFn = measure }) {
+export async function watch({ config, cwd = process.cwd(), dryRun = false, today = format(new Date()), diagnose = diagnoseAlerts, submit = submitFixes, fetchPage = fetchLive, listPRs = listRecentlyMergedSeoPRs, loadShopCatalog = loadCatalog, now = Date.now(), bingApi = { getUserSites, getCrawlIssues, getUrlInfo, isCrawled }, fetchBot = fetchAsBot, crawlDeadlineMs = CRAWL_DEADLINE_MS, measureFn = measure }) {
   const warnings = [];
   const state = loadAlerts(cwd, warnings);
 
@@ -464,7 +491,7 @@ export async function watch({ config, cwd = process.cwd(), dryRun = false, today
   // Opt-in (`watch.check_deploy`). A broken check is a warning and leaves the deploy alerts alone.
   let liveChecks = null;
   try {
-    liveChecks = await checkDeploys({ config, cwd, now, warnings, fetchPage, listPRs, openAlerts: state.open });
+    liveChecks = await checkDeploys({ config, cwd, now, warnings, fetchPage, listPRs, openAlerts: state.open, loadShopCatalog });
   } catch (e) {
     warnings.push(`Deploy check failed: ${e.message}`);
   }
