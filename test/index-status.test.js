@@ -133,6 +133,50 @@ describe('index-status: fetchIndexStatus', () => {
   });
 });
 
+describe('index-status: fetchIndexStatus runs requests in parallel', () => {
+  beforeEach(() => { inspect.mockReset(); getAuth.mockClear(); });
+  const urls = (n) => Array.from({ length: n }, (_, i) => `https://s/${i}`);
+  const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('keeps at most 5 requests in flight and returns input order when they finish out of order', async () => {
+    let active = 0;
+    let peak = 0;
+    inspect.mockImplementation(async ({ requestBody: { inspectionUrl } }) => {
+      peak = Math.max(peak, ++active);
+      const n = Number(inspectionUrl.split('/').pop());
+      await later((12 - n) * 5);
+      active--;
+      return inspected(`state ${n}`);
+    });
+
+    const results = await fetchIndexStatus(CONFIG, urls(12), 0);
+
+    expect(peak).toBe(5);
+    expect(results.map(r => [r.url, r.coverageState])).toEqual(urls(12).map((url, i) => [url, `state ${i}`]));
+  });
+
+  it('on a quota error starts nothing new, keeps the successful requests in flight and marks the rest unknown', async () => {
+    const pending = [];
+    inspect.mockImplementation(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+
+    const run = fetchIndexStatus(CONFIG, urls(8), 0);
+    await vi.waitFor(() => expect(pending).toHaveLength(5));
+    pending[1].reject(Object.assign(new Error('Quota exceeded'), { code: 429 }));
+    await later(10);
+    pending[0].resolve(inspected('Submitted and indexed'));
+    pending[2].reject(Object.assign(new Error('Internal error encountered.'), { code: 500 }));
+    pending[3].reject(new Error('socket hang up'));
+    pending[4].resolve(inspected('Submitted and indexed'));
+
+    const results = await run;
+
+    expect(results.map(r => r.coverageState)).toEqual([
+      'Submitted and indexed', 'unknown', 'unknown', 'unknown', 'Submitted and indexed', 'unknown', 'unknown', 'unknown',
+    ]);
+    expect(inspect).toHaveBeenCalledTimes(5);
+  });
+});
+
 describe('index-status: saveIndexStatus', () => {
   let dir;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'seo-index-')); });
