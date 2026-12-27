@@ -7,9 +7,10 @@ import { format } from './date.js';
 export const INDEX_STATUS_FILE = 'seo/index-status.json';
 
 // Google's URL Inspection API allows 2000 inspections/day and 600/minute per
-// property (developers.google.com/webmaster-tools/limits). A 150 ms gap keeps a
-// run under 400/minute even with instant answers; it was 1 s, which made a
-// 500-URL sitemap take over 8 minutes every day.
+// property (developers.google.com/webmaster-tools/limits). One answer takes
+// seconds (about 6.5 s, 2026-12-28), so several run at once; request starts stay
+// 150 ms apart across all of them, which caps a run at 400/minute.
+const INSPECTION_CONCURRENCY = 5;
 const INSPECTION_DELAY_MS = 150;
 
 function sleep(ms) {
@@ -31,52 +32,69 @@ function isQuotaError(e) {
 }
 
 /**
- * Inspects each URL's index status sequentially via the Search Console API.
- * Stops on a quota error and marks the remaining URLs `unknown` rather than
- * throwing away what was already fetched — a partial snapshot still shows
- * whether pages dropped out of the index.
+ * Inspects each URL's index status via the Search Console API, up to
+ * INSPECTION_CONCURRENCY at a time; results keep the order of `urls`.
+ * Stops starting URLs on a quota error and marks those without a result `unknown`
+ * rather than throwing away what was already fetched — a partial snapshot still
+ * shows whether pages dropped out of the index.
  */
 export async function fetchIndexStatus(config, urls, delayMs = INSPECTION_DELAY_MS, retryDelayMs = RETRY_DELAY_MS) {
   const auth = await getAuth();
   const sc = google.searchconsole({ version: 'v1', auth });
 
+  // Every request, retries included, reserves the next start time shared by all workers.
+  let nextStart = 0;
+  async function waitForSlot() {
+    const now = performance.now();
+    const start = Math.max(now, nextStart);
+    nextStart = start + delayMs;
+    if (start > now) await sleep(start - now);
+  }
+
   const results = [];
-  for (let i = 0; i < urls.length; i++) {
-    const url = urls[i];
-    if (i > 0) await sleep(delayMs);
-    try {
-      const request = { requestBody: { inspectionUrl: url, siteUrl: config.gsc_property } };
-      let res;
+  let next = 0;
+  let quotaHit = false;
+  let fatal = null;
+
+  async function worker() {
+    while (next < urls.length) {
+      const i = next++;
+      const url = urls[i];
+      await waitForSlot();
+      if (quotaHit || fatal) return;
       try {
-        res = await sc.urlInspection.index.inspect(request);
-      } catch (e) {
-        if (!isServerError(e)) throw e;
-        await sleep(retryDelayMs);
-        res = await sc.urlInspection.index.inspect(request);
-      }
-      const r = res.data.inspectionResult?.indexStatusResult ?? {};
-      results.push({
-        url,
-        coverageState: r.coverageState ?? null,
-        lastCrawlTime: r.lastCrawlTime ?? null,
-        verdict: r.verdict ?? null,
-        robotsTxtState: r.robotsTxtState ?? null,
-        indexingState: r.indexingState ?? null,
-        googleCanonical: r.googleCanonical ?? null,
-        userCanonical: r.userCanonical ?? null,
-        pageFetchState: r.pageFetchState ?? null,
-      });
-    } catch (e) {
-      if (isQuotaError(e)) {
-        for (const remaining of urls.slice(i)) {
-          results.push({ url: remaining, coverageState: 'unknown', lastCrawlTime: null, verdict: null, robotsTxtState: null, indexingState: null, googleCanonical: null, userCanonical: null, pageFetchState: null });
+        const request = { requestBody: { inspectionUrl: url, siteUrl: config.gsc_property } };
+        let res;
+        try {
+          res = await sc.urlInspection.index.inspect(request);
+        } catch (e) {
+          if (!isServerError(e)) throw e;
+          await sleep(retryDelayMs);
+          await waitForSlot();
+          res = await sc.urlInspection.index.inspect(request);
         }
-        break;
+        const r = res.data.inspectionResult?.indexStatusResult ?? {};
+        results[i] = {
+          url,
+          coverageState: r.coverageState ?? null,
+          lastCrawlTime: r.lastCrawlTime ?? null,
+          verdict: r.verdict ?? null,
+          robotsTxtState: r.robotsTxtState ?? null,
+          indexingState: r.indexingState ?? null,
+          googleCanonical: r.googleCanonical ?? null,
+          userCanonical: r.userCanonical ?? null,
+          pageFetchState: r.pageFetchState ?? null,
+        };
+      } catch (e) {
+        if (isQuotaError(e)) quotaHit = true;
+        else fatal ??= { error: e };
       }
-      rethrowWithAuthHint(e);
     }
   }
-  return results;
+
+  await Promise.all(Array.from({ length: Math.min(INSPECTION_CONCURRENCY, urls.length) }, worker));
+  if (fatal) rethrowWithAuthHint(fatal.error);
+  return urls.map((url, i) => results[i] ?? { url, coverageState: 'unknown', lastCrawlTime: null, verdict: null, robotsTxtState: null, indexingState: null, googleCanonical: null, userCanonical: null, pageFetchState: null });
 }
 
 export function loadIndexStatus(cwd = process.cwd()) {
