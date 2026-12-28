@@ -71,6 +71,7 @@ export async function fetchIndexStatus(config, urls, delayMs = INSPECTION_DELAY_
           if (!isServerError(e)) throw e;
           await sleep(retryDelayMs);
           await waitForSlot();
+          if (quotaHit || fatal) return;
           res = await sc.urlInspection.index.inspect(request);
         }
         const r = res.data.inspectionResult?.indexStatusResult ?? {};

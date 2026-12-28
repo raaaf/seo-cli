@@ -168,6 +168,20 @@ describe('index-status: fetchIndexStatus', () => {
     expect(inspect).toHaveBeenCalledTimes(12);
   });
 
+  it('skips the 5xx retry once another URL hit the quota, and keeps the snapshot', async () => {
+    const held = holdRequests();
+    const run = fetchIndexStatus(CONFIG, urlList(3), 0, 20);
+    await vi.waitFor(() => expect(held).toHaveLength(3));
+    inspect.mockRejectedValue(Object.assign(new Error('Internal error encountered.'), { code: 500 }));
+
+    held[0].reject(Object.assign(new Error('Internal error encountered.'), { code: 500 }));
+    held[1].reject(Object.assign(new Error('Quota exceeded'), { code: 429 }));
+    held[2].resolve(inspected('Submitted and indexed'));
+
+    expect((await run).map(r => r.coverageState)).toEqual(['unknown', 'unknown', 'Submitted and indexed']);
+    expect(inspect).toHaveBeenCalledTimes(3);
+  });
+
   it('rejects on a fatal error and starts no further URL', async () => {
     inspect.mockRejectedValueOnce(new Error('Forbidden'));
     inspect.mockResolvedValue(inspected('Submitted and indexed'));
