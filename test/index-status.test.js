@@ -118,18 +118,76 @@ describe('index-status: fetchIndexStatus', () => {
     expect(result).toMatchObject({ googleCanonical: 'https://s/other', userCanonical: 'https://s/a', pageFetchState: 'SOFT_404' });
   });
 
-  it('keeps the URLs already inspected and marks the rest unknown on a quota error', async () => {
-    inspect.mockResolvedValueOnce(inspected('Submitted and indexed'));
-    inspect.mockRejectedValueOnce(Object.assign(new Error('Quota exceeded'), { code: 429 }));
+  const urlList = (n) => Array.from({ length: n }, (_, i) => `https://s/${i}`);
 
-    const results = await fetchIndexStatus(CONFIG, ['https://s/a', 'https://s/b', 'https://s/c'], 0);
+  // Holds every request open until the test answers it.
+  function holdRequests() {
+    const held = [];
+    inspect.mockImplementation(() => new Promise((resolve, reject) => held.push({ resolve, reject })));
+    return held;
+  }
 
-    expect(results).toEqual([
-      { url: 'https://s/a', coverageState: 'Submitted and indexed', lastCrawlTime: null, verdict: 'FAIL', robotsTxtState: 'ALLOWED', indexingState: 'INDEXING_ALLOWED', googleCanonical: null, userCanonical: null, pageFetchState: null },
-      { url: 'https://s/b', coverageState: 'unknown', lastCrawlTime: null, verdict: null, robotsTxtState: null, indexingState: null, googleCanonical: null, userCanonical: null, pageFetchState: null },
-      { url: 'https://s/c', coverageState: 'unknown', lastCrawlTime: null, verdict: null, robotsTxtState: null, indexingState: null, googleCanonical: null, userCanonical: null, pageFetchState: null },
-    ]);
-    expect(inspect).toHaveBeenCalledTimes(2);
+  it('keeps the finished URLs and marks those never started unknown on a quota error', async () => {
+    const held = holdRequests();
+    const run = fetchIndexStatus(CONFIG, urlList(8), 0);
+    await vi.waitFor(() => expect(held).toHaveLength(5));
+    inspect.mockResolvedValue(inspected('Submitted and indexed'));
+
+    held[1].reject(Object.assign(new Error('Quota exceeded'), { code: 429 }));
+    for (const i of [0, 2, 3, 4]) held[i].resolve(inspected('Submitted and indexed'));
+    const results = await run;
+
+    expect(results.map(r => r.coverageState)).toEqual(['Submitted and indexed', 'unknown', 'Submitted and indexed', 'Submitted and indexed', 'Submitted and indexed', 'unknown', 'unknown', 'unknown']);
+    expect(results[5]).toEqual({ url: 'https://s/5', coverageState: 'unknown', lastCrawlTime: null, verdict: null, robotsTxtState: null, indexingState: null, googleCanonical: null, userCanonical: null, pageFetchState: null });
+    expect(inspect).toHaveBeenCalledTimes(5);
+  });
+
+  it('returns the results in input order when later requests answer first', async () => {
+    const held = holdRequests();
+    const run = fetchIndexStatus(CONFIG, urlList(3), 0);
+    await vi.waitFor(() => expect(held).toHaveLength(3));
+
+    for (const i of [2, 1, 0]) held[i].resolve(inspected(`state ${i}`));
+
+    expect((await run).map(r => [r.url, r.coverageState])).toEqual(urlList(3).map((url, i) => [url, `state ${i}`]));
+  });
+
+  it('keeps 5 requests in flight, never more', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    inspect.mockImplementation(async () => {
+      peak = Math.max(peak, ++inFlight);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      inFlight--;
+      return inspected('Submitted and indexed');
+    });
+
+    await fetchIndexStatus(CONFIG, urlList(12), 0);
+
+    expect(peak).toBe(5);
+    expect(inspect).toHaveBeenCalledTimes(12);
+  });
+
+  it('skips the 5xx retry once another URL hit the quota, and keeps the snapshot', async () => {
+    const held = holdRequests();
+    const run = fetchIndexStatus(CONFIG, urlList(3), 0, 20);
+    await vi.waitFor(() => expect(held).toHaveLength(3));
+    inspect.mockRejectedValue(Object.assign(new Error('Internal error encountered.'), { code: 500 }));
+
+    held[0].reject(Object.assign(new Error('Internal error encountered.'), { code: 500 }));
+    held[1].reject(Object.assign(new Error('Quota exceeded'), { code: 429 }));
+    held[2].resolve(inspected('Submitted and indexed'));
+
+    expect((await run).map(r => r.coverageState)).toEqual(['unknown', 'unknown', 'Submitted and indexed']);
+    expect(inspect).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects on a fatal error and starts no further URL', async () => {
+    inspect.mockRejectedValueOnce(new Error('Forbidden'));
+    inspect.mockResolvedValue(inspected('Submitted and indexed'));
+
+    await expect(fetchIndexStatus(CONFIG, urlList(8), 10)).rejects.toThrow('Forbidden');
+    expect(inspect).toHaveBeenCalledTimes(1);
   });
 });
 
