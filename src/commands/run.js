@@ -25,7 +25,7 @@ import { validate } from '../steps/validate.js';
 import { loadCatalog, contractOptions } from '../lib/catalog.js';
 import { refreshBingQueries } from '../lib/signals/bing.js';
 import { rybbitActive, rybbitReport } from '../lib/signals/rybbit.js';
-import { reviewPage, unresolvedSeverity } from '../steps/review.js';
+import { reviewPage, settleReview } from '../steps/review.js';
 import { prepareImprove, publishImprove, preparePrune } from './improve.js';
 import { createPRs } from '../steps/pr.js';
 import { track } from '../steps/track.js';
@@ -185,7 +185,8 @@ async function generateForLocale(kw, locale, config, cwd, dryRun, defaultLocaleV
   // something false that we cannot correct automatically — drop it rather than
   // publish it. Everything else is patched and reported.
   if (config.fact_check !== false && !dryRun) {
-    const { markdown: reviewed, findings, unchecked, error } = await reviewPage(markdown, kw, localeConfig, cwd, { locale });
+    const review = await reviewPage(markdown, kw, localeConfig, cwd, { locale });
+    const { unchecked, error } = review;
     // These pages auto-merge, so a page whose check never ran is not published.
     // The keyword stays proposed: the failure says nothing about the topic, and
     // validation_failed would drop real GSC demand from the backlog for good.
@@ -193,19 +194,14 @@ async function generateForLocale(kw, locale, config, cwd, dryRun, defaultLocaleV
       console.log(chalk.red(`  Skipped: ${kw.keyword}${label} (fact check did not run: ${error}), retried next run`));
       return [];
     }
-    if (unresolvedSeverity(findings) === 'high') {
+    const settled = settleReview(markdown, review, md => validate(md, kw, validateOpts));
+    if (settled.severity === 'high') {
       console.log(chalk.red(`  Skipped: ${kw.keyword}${label} (unresolved factual error, see finding above)`));
       kw.status = KEYWORD_STATUS.VALIDATION_FAILED;
       return [];
     }
-    if (reviewed !== markdown) {
-      const afterFix = validate(reviewed, kw, validateOpts);
-      if (afterFix.ok) {
-        markdown = reviewed;
-      } else {
-        console.log(chalk.yellow('  Fact-check patches broke validation, keeping the unpatched page'));
-      }
-    }
+    markdown = settled.markdown;
+    if (settled.patchesDropped) console.log(chalk.yellow('  Fact-check patches that broke validation were left out'));
   }
 
   if (dryRun) {

@@ -3,8 +3,8 @@ import { tokenize, isSameTokenSet, findTokenSetDuplicate } from '../src/lib/simi
 
 describe('tokenize', () => {
   it('drops function words', () => {
-    expect([...tokenize('rechnung für freelancer ohne umsatzsteuer')])
-      .toEqual(['rechnung', 'freelancer', 'ohne', 'umsatzsteuer'].filter(t => t !== 'ohne'));
+    expect([...tokenize('rechnung für freelancer mit umsatzsteuer')])
+      .toEqual(['rechnung', 'freelancer', 'umsatzsteuer']);
   });
 
   it('treats a slug like a keyword', () => {
@@ -28,6 +28,11 @@ describe('isSameTokenSet', () => {
 
   it('does not match when a topical token differs', () => {
     expect(isSameTokenSet('zeiterfassung pflicht freelancer', 'zeiterfassung software freelancer')).toBe(false);
+  });
+
+  it('keeps a negation apart from the positive query', () => {
+    expect(isSameTokenSet('rechnung mit umsatzsteuer', 'rechnung ohne umsatzsteuer')).toBe(false);
+    expect(isSameTokenSet('invoice with vat', 'invoice without vat')).toBe(false);
   });
 
   it('does not match a subset', () => {

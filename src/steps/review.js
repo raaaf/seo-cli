@@ -152,6 +152,57 @@ export function unresolvedSeverity(findings) {
   return findings.some(f => !f.applied && f.severity === 'high') ? 'high' : null;
 }
 
+// Validation messages that carry a measured value or a sentence of the page, so
+// their text changes with every patch.
+const COUNT_RULE = /^((?:Body|tldr|meta_title|meta_description) too (?:short|long)|Too (?:few|many) [\w ]+?|Keyword stuffing)(?::| \() *([\d.]+)/;
+const SENTENCE_RULE = /^(Unsourced (?:statistic|number)|Duplicate block)/;
+
+function ruleOf(error) {
+  const count = COUNT_RULE.exec(error);
+  if (!count) return { rule: SENTENCE_RULE.exec(error)?.[1] ?? error };
+  const [, rule, value] = count;
+  return { rule, badness: /short|few/.test(rule) ? -value : Number(value) };
+}
+
+// Each earlier error covers one later error of the same rule that is not worse.
+function addsErrorTo(before, errors) {
+  const left = before.map(ruleOf);
+  return errors.map(ruleOf).some((error) => {
+    const i = left.findIndex(b => b.rule === error.rule && !(error.badness > b.badness));
+    if (i === -1) return true;
+    left.splice(i, 1);
+    return false;
+  });
+}
+
+/**
+ * What a reviewed page leaves behind. A patch counts as broken when it adds a
+ * validation error the unpatched page did not have (`check` is `validate`); the
+ * patches are then applied one by one and only the broken ones are left out,
+ * their findings still standing.
+ */
+export function settleReview(markdown, { markdown: reviewed, findings }, check) {
+  let before;
+  const addsNoError = (md) => {
+    const { ok, errors } = check(md);
+    if (ok) return true;
+    before ??= check(markdown).errors;
+    return errors.length > 0 && !addsErrorTo(before, errors);
+  };
+  if (reviewed === markdown || addsNoError(reviewed)) {
+    return { markdown: reviewed, patchesDropped: false, severity: unresolvedSeverity(findings) };
+  }
+  let kept = markdown;
+  const standing = findings.map(f => ({ ...f }));
+  for (const finding of standing) {
+    if (!finding.applied) continue;
+    const next = applyFindings(kept, [finding]);
+    if (finding.applied && addsNoError(next)) kept = next;
+    else finding.applied = false;
+  }
+  return { markdown: kept, patchesDropped: true, severity: unresolvedSeverity(standing) };
+}
+
 function logFindings(findings) {
   if (findings.length === 0) {
     console.log(chalk.green('  Fact check passed (0 findings)'));

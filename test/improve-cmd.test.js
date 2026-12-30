@@ -34,9 +34,9 @@ vi.mock('../src/lib/claude.js', () => ({
   getLlmStats: () => ({ subscription_calls: 0, api_calls: 0, usd_equivalent: 0, fallbacks: [] }),
 }));
 vi.mock('../src/steps/validate.js', () => ({ validate: (...a) => validate(...a) }));
-vi.mock('../src/steps/review.js', () => ({
+vi.mock('../src/steps/review.js', async (orig) => ({
+  ...(await orig()),
   reviewPage: (...a) => reviewPage(...a),
-  unresolvedSeverity: () => null,
 }));
 vi.mock('../src/lib/github.js', () => ({
   createBranchAndCommit: (...a) => createBranchAndCommit(...a),
@@ -430,6 +430,14 @@ describe('improveCommand', () => {
     expect(openPR).not.toHaveBeenCalled();
   });
 
+  it('discards a rewrite whose high-severity fix breaks validation', async () => {
+    reviewPage.mockResolvedValue({ markdown: 'patched', findings: [{ severity: 'high', applied: true }] });
+    validate.mockImplementation((md) => ({ ok: md !== 'patched', errors: [], warnings: [] }));
+
+    expect(await improveCommand({ config: CONFIG })).toBeNull();
+    expect(createBranchAndCommit).not.toHaveBeenCalled();
+  });
+
   it('forces an interactive rewrite on a dry run', async () => {
     const config = { ...CONFIG, batch_generation: true };
 
@@ -737,5 +745,7 @@ describe('buildMergeFiles with a counterpart locale', () => {
     expect(redirects.ceremony).toBeUndefined();
     expect(redirects.old).toBe('ceremony');
     expect(res.counterparts).toMatchObject([{ slug: 'ceremony', manualRedirect: true }]);
+    const { prBody } = preparePrune({ slug: 'ideen', into: 'planen', alert_id: 'x' }, { config: { ...EN_CONFIG, counterpart_url_prefix: '/en' }, cwd: dir });
+    expect(prBody).toContain('Weiterleitung von `/en/ceremony`');
   });
 });

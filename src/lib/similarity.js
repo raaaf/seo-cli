@@ -10,12 +10,13 @@
 // vergleich"?) is a judgement call and belongs to the model, which gets the
 // existing slugs and titles in the scoring prompt.
 
-// Function words that carry no topical meaning in DE/EN search queries.
+// Function words that carry no topical meaning in DE/EN search queries. 'ohne' and 'without' are
+// not among them: they invert the intent.
 const STOPWORDS = new Set([
   'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer',
-  'und', 'oder', 'für', 'fuer', 'mit', 'ohne', 'von', 'vom', 'im', 'in', 'am', 'an',
+  'und', 'oder', 'für', 'fuer', 'mit', 'von', 'vom', 'im', 'in', 'am', 'an',
   'auf', 'zu', 'zum', 'zur', 'als', 'bei', 'per', 'pro', 'ist', 'sind', 'wie', 'was',
-  'the', 'a', 'an', 'and', 'or', 'for', 'with', 'without', 'of', 'to', 'in', 'on', 'at',
+  'the', 'a', 'an', 'and', 'or', 'for', 'with', 'of', 'to', 'in', 'on', 'at',
   'is', 'are', 'how', 'what',
 ]);
 

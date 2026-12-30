@@ -124,7 +124,7 @@ program
   .description('Maintain seo/index-history.jsonl, the index counts over time')
   .option('--backfill', 'rebuild past rows from the git log of seo/index-status.json (full clone only)')
   .option('--commit', 'commit seo/index-history.jsonl to the default branch via the GitHub API')
-  .action(indexHistoryCommand);
+  .action((opts) => indexHistoryCommand(opts));
 
 program
   .command('watch')

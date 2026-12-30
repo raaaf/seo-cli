@@ -1,10 +1,13 @@
-import { writeFileSync, mkdirSync } from 'fs';
+import { existsSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { complete } from './claude.js';
 import { fetchPages } from './site-fetch.js';
 import { sanitizeUntrusted } from './template.js';
 
+/** Returns the written path, or null when a document is already there: it may be hand-written. */
 export async function generateStyleDoc(siteUrl, outputPath, cwd = process.cwd()) {
+  if (existsSync(join(cwd, outputPath))) return null;
+
   const pages = await fetchCopyHeavyPages(siteUrl);
 
   const styleGuide = await complete({
