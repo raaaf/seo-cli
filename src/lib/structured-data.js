@@ -181,11 +181,6 @@ export function fieldGaps(blocks) {
   return { required: [...required].sort(), recommended: [...recommended].sort() };
 }
 
-/** Recommended gaps of a fetched page (see fieldGaps), [] when the page has none or cannot be read. */
-export function recommendedGaps(html) {
-  return fieldGaps(extractJsonLd(html).blocks).recommended;
-}
-
 /**
  * The whole page check of the watcher: JSON-LD findings (see structuredDataFindings) plus the on-page signals of
  * onPageFindings, `{ codes, recommended }`, or null when the page cannot be judged.

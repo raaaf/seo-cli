@@ -187,7 +187,7 @@ function warnIfTruncated(rows, label) {
 
 // Query discovery's candidate band is position 8-25 with low clicks, and Google
 // sorts by clicks descending, so those candidates sit in the tail of the result
-// set. The default used to be 200, which cut discovery off before it ever saw them.
+// set.
 export async function querySearchAnalytics(gscProperty, { days = 28, lag = 7, rowLimit = GSC_MAX_ROWS, pageFilter = null } = {}) {
   const rows = await gscQuery(gscProperty, ['query'], { days, lag, rowLimit, pageFilter });
   warnIfTruncated(rows, 'query');

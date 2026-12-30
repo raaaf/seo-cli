@@ -139,10 +139,7 @@ export function saveIndexStatus(data, cwd = process.cwd()) {
 // noindex, a 404, a redirect or another canonical are not indexed either.
 // Without a verdict (old snapshots, quota placeholders) the wording decides, and that
 // wording is Google's, not ours, and has drifted before: a page is "not indexed" when
-// coverageState starts with one of
-//   - "Crawled - currently not indexed"
-//   - "Discovered - currently not indexed"
-//   - "URL is unknown to Google"
+// coverageState starts with one of NOT_INDEXED_PREFIXES.
 // Anything else (e.g. "Submitted and indexed") counts as indexed.
 const NOT_INDEXED_PREFIXES = [
   'Crawled - currently not indexed',

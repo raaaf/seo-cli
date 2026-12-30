@@ -386,7 +386,6 @@ describe('discover-run: Bing start mode', () => {
   it('keeps the token duplicate guard: a word-order variant of a known keyword is skipped', async () => {
     querySearchAnalytics.mockResolvedValue([]);
     seed([q('planen hochzeit', 12, 10)]);
-    await discover({ ...bingConfig, greenfield: false }, dir); // no-op, nothing stored
     const { upsertKeyword, loadKeywords, saveKeywords } = await import('../src/lib/keywords.js');
     const existing = loadKeywords(dir);
     upsertKeyword(existing, { keyword: 'hochzeit planen', status: 'proposed', score: 8, target_slug: 'hochzeit-planen' });

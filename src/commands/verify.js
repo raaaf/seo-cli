@@ -10,7 +10,7 @@ import { verifyPage, renderVerifySection, replaceVerifySection } from '../steps/
 import { wantsStrict } from './check.js';
 
 // Exit code of a page the verifier could not clear; the gate maps it to `fact_blocked`.
-export const EXIT_BLOCKED = 3;
+const EXIT_BLOCKED = 3;
 
 // The locale of a landing page from its path, null for a markdown file outside every landing directory.
 function localeOfFile(config, file) {

@@ -681,13 +681,9 @@ describe('watch-step: AI crawlers and structured data', () => {
     const first = await go('2026-10-07', { config: AI, fetchBot: fake({ robots }) });
     expect(first.alerts.opened).toMatchObject([{ id: 'ai_crawler_blocked', detail: [{ token: OAI, via: 'robots', paths: ['/a'] }] }]);
     nextIndex.error = new Error('quota');
-    try {
-      const second = await go('2026-10-08', { config: AI, fetchBot: fake({ robots }) });
-      expect(second.alerts.resolved).toEqual([]);
-      expect(second.open_alerts.map(a => a.id)).toContain('ai_crawler_blocked');
-    } finally {
-      nextIndex.error = null;
-    }
+    const second = await go('2026-10-08', { config: AI, fetchBot: fake({ robots }) });
+    expect(second.alerts.resolved).toEqual([]);
+    expect(second.open_alerts.map(a => a.id)).toContain('ai_crawler_blocked');
   });
 
   it('fetches nothing with both switches off and leaves alerts.json as it is', async () => {
@@ -741,13 +737,9 @@ describe('watch-step: AI crawlers and structured data', () => {
   it('leaves a noindex finding undecided on a day the sitemap is unknown', async () => {
     const noindex = fake({ html: LD.replace('<title>', '<meta name="robots" content="noindex"><title>') });
     nextIndex.error = new Error('quota');
-    try {
-      const report = await go('2026-10-07', { config: DATA, fetchBot: noindex });
-      expect(report.structured_data).toMatchObject({ checked: 0, findings: [] });
-      expect(report.warnings.join()).toMatch(/could not decide for pages: page/);
-    } finally {
-      nextIndex.error = null;
-    }
+    const report = await go('2026-10-07', { config: DATA, fetchBot: noindex });
+    expect(report.structured_data).toMatchObject({ checked: 0, findings: [] });
+    expect(report.warnings.join()).toMatch(/could not decide for pages: page/);
   });
 
   it('runs both checks for a watch-only project without landing_path', async () => {
@@ -767,13 +759,9 @@ describe('watch-step: AI crawlers and structured data', () => {
     expect(first.structured_data.recommended[0].fields).toContain('Recipe.recipeInstructions.url');
     expect((await go('2026-10-08', { config, fetchBot })).alerts.opened).toMatchObject([{ id: 'structured_data', detail: [{ slug: '/page' }] }]);
     nextIndex.error = new Error('quota');
-    try {
-      const blind = await go('2026-10-09', { config, fetchBot });
-      expect(blind.alerts.resolved).toEqual([]);
-      expect(blind.open_alerts.map(a => a.id)).toContain('structured_data');
-    } finally {
-      nextIndex.error = null;
-    }
+    const blind = await go('2026-10-09', { config, fetchBot });
+    expect(blind.alerts.resolved).toEqual([]);
+    expect(blind.open_alerts.map(a => a.id)).toContain('structured_data');
   });
 
   it('reports a sitemap-discovered page without JSON-LD as recommended and opens no alert', async () => {

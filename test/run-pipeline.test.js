@@ -5,7 +5,7 @@ import { tmpdir } from 'os';
 
 // Orchestration of `seo run`: reconcile, pipeline, state commits around the PRs,
 // run report. The heavy collaborators (discover/generate/validate/pr/track, config
-// load, GitHub) are mocked. Closes the largest Needs-human-review gap.
+// load, GitHub) are mocked.
 
 const discover = vi.fn();
 const generatePage = vi.fn();

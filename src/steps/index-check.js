@@ -12,10 +12,8 @@ const MAX_URLS = 500;
 
 /**
  * Fetches live index status for the site's sitemap URLs, diffs it against last
- * week's snapshot, prints a summary, and returns `{ current, diff, changed }`
- * for the caller to persist and commit. `changed` is false when the diff is
- * empty and nothing new needs to be written (still true on baseline, since the
- * first snapshot is itself new information). A dry run does not write the snapshot.
+ * week's snapshot, prints a summary, saves the snapshot and returns
+ * `{ current, diff }`. A dry run does not write the snapshot.
  */
 export async function checkIndexStatus(config, cwd = process.cwd(), { dryRun = false } = {}) {
   const urls = await fetchSitemapUrls(config.base_url, safeFetch, defaultLocale(config));

@@ -174,7 +174,6 @@ function clusterContext(config, cwd, locale) {
   } catch {
     return 'none';
   }
-  if (!Array.isArray(pages)) return 'none';
   const lines = pages
     .filter(p => p.tldr)
     // `getExistingPages` returns readdirSync order, i.e. alphabetical — a

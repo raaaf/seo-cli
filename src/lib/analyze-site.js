@@ -9,14 +9,12 @@ const SITE_ANALYSIS_SCHEMA = {
     clusters: { type: 'array', items: { type: 'string' } },
     primary_cta: { type: 'string', enum: ['trial_signup', 'book_demo', 'contact', 'download_app', 'learn_more'] },
     locale: { type: 'string', enum: ['de', 'en'] },
-    tone: { type: 'string' },
   },
-  required: ['topic', 'clusters', 'primary_cta', 'locale', 'tone'],
+  required: ['topic', 'clusters', 'primary_cta', 'locale'],
   additionalProperties: false,
 };
 
 export async function analyzeSite(url) {
-  // Fetch homepage + a few key pages
   const pages = await buildPageContent(url);
 
   const result = await complete({
@@ -37,8 +35,7 @@ Reply with this JSON:
   "topic": "1–2 sentences describing what this site does and for whom",
   "clusters": ["cluster 1", "cluster 2", "cluster 3"],
   "primary_cta": "trial_signup | book_demo | contact | download_app | learn_more",
-  "locale": "de | en",
-  "tone": "direct and no-nonsense | friendly and casual | professional and formal"
+  "locale": "de | en"
 }
 \`\`\`
 

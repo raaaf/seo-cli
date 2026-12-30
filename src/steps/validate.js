@@ -195,7 +195,6 @@ export function validate(markdown, keyword, opts = {}) {
     return { ok: false, errors, warnings };
   }
 
-  // Required frontmatter fields
   const requiredFields = ['slug', 'meta_title', 'meta_description', 'hero', 'tldr', 'faq'];
   for (const field of contract?.require ?? []) {
     if (!requiredFields.includes(field)) requiredFields.push(field);
@@ -208,7 +207,6 @@ export function validate(markdown, keyword, opts = {}) {
   }
   if (reservedSlugs.includes(parsed.slug)) errors.push(`Slug "${parsed.slug}" is a reserved path of the site`);
 
-  // meta_title length
   if (parsed.meta_title != null) {
     const len = String(parsed.meta_title).length;
     // The site appends its brand to every title, so the contract shortens both limits by that suffix.
@@ -218,7 +216,6 @@ export function validate(markdown, keyword, opts = {}) {
     if (len > titleMax) errors.push(`meta_title too long (${len} chars, max ${titleMax})`);
   }
 
-  // meta_description length
   if (parsed.meta_description != null) {
     const len = String(parsed.meta_description).length;
     if (len < SEO_THRESHOLDS.metaDescription.shortWarn) warnings.push(`meta_description short (${len} chars, aim 140–160)`);
@@ -237,7 +234,6 @@ export function validate(markdown, keyword, opts = {}) {
     if (missing.length) warnings.push(`hero.headline may not contain target keyword (missing: ${missing.join(', ')}): "${headline}"`);
   }
 
-  // faq has entries
   const faqCount = Array.isArray(parsed.faq) ? parsed.faq.length : 0;
   if (faqCount < SEO_THRESHOLDS.faqMin) errors.push(`Too few FAQ entries (${faqCount}, min 3)`);
 
@@ -274,12 +270,10 @@ export function validate(markdown, keyword, opts = {}) {
       warnings.push(`Keyword "${keyword.keyword}" not fully present in body (missing: ${missingInBody.join(', ')})`);
     }
 
-    // Stuffing check
     const keywordCount = (body.toLowerCase().match(new RegExp(escapeRegex(keyword.keyword.toLowerCase()), 'g')) || []).length;
     const density = wordCount > 0 ? keywordCount / wordCount : 0;
     if (density > 0.04) errors.push(`Keyword stuffing: ${(density * 100).toFixed(1)}% density (max 4%)`);
 
-    // Entity coverage
     const entities = keyword.expected_entities || [];
     if (entities.length > 0) {
       const fullText = (JSON.stringify(parsed) + '\n' + body).toLowerCase();
@@ -316,7 +310,6 @@ export function validate(markdown, keyword, opts = {}) {
 
   errors.push(...tonalityErrors(markdown));
 
-  // No fabricated claims
   for (const pattern of FABRICATED_PATTERNS) {
     if (pattern.test(body)) {
       errors.push(`Fabricated claim detected: "${body.match(pattern)?.[0]}"`);

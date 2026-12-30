@@ -272,7 +272,7 @@ function alertHelpers(next, today) {
  * Applies one watch run to the alert state. `entries` is the current index
  * snapshot, `traffic` the result of `trafficChange`; null for either means that
  * check failed, which leaves its alerts as they are and counts towards
- * `watch_blind`. Returns { state, opened, resolved }: the caller reports only those two.
+ * `watch_blind`. Returns { state, opened, resolved, updated }.
  *
  * `liveChecks` is `[{ key, url, ok }]` for merged pages and overlays that should be live, or
  * null when deploy checks are off (alerts left alone). `ok: null` means the check could not

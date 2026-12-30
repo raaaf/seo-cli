@@ -1,5 +1,5 @@
 // Shared fixture: a landing-page markdown document that passes validate().
-// Single source of truth for "a valid page", used by validate.test.js and check.test.js.
+// Single source of truth for "a valid page".
 
 // Exactly 50 words.
 export const TLDR_50 = 'Webdesign Berlin vereint visuelle Gestaltung technische Umsetzung und nutzerzentriertes Denken zu einer kohaerent Einheit. Klare Typografie ausreichend Kontrast und strukturierte Navigation sorgen dafuer dass Besucher ihr Ziel schnell erreichen ohne Ablenkung. Professionelle Agenturen liefern skalierbare Loesungen fuer Unternehmen die im digitalen Raum sichtbar wachsen und konvertieren wollen.';

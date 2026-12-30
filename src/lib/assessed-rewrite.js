@@ -1,11 +1,10 @@
 import { defaultLocale } from './config.js';
 import { parseFrontmatter } from './frontmatter.js';
 import { readLandingPages } from './landings.js';
-import { loadImprovements, slugsInCooldown, COOLDOWN_DAYS } from './improvements.js';
+import { loadImprovements, slugsInCooldown, COOLDOWN_DAYS, parseOverlayKey } from './improvements.js';
 import { loadAlerts } from './watch.js';
 import { loadIndexStatus, isIndexed } from './index-status.js';
 import { addDays, urlToSlug } from './measure.js';
-import { parseOverlayKey } from './improvements.js';
 import { format } from './date.js';
 import { takePicks } from './queue.js';
 
@@ -68,7 +67,7 @@ export function recipeKeyForUrl(url, config) {
 export function pickAssessedPage({ config, cwd = process.cwd(), today = new Date(), improvements = loadImprovements(cwd), alerts = loadAlerts(cwd, []), skip = [], limit }) {
   const pairs = counterpartPairs(config, cwd);
   const blocked = new Set([...slugsInCooldown(improvements, today), ...(config.exclude_slugs || []), ...skip]);
-  const candidates = (alerts.open || [])
+  const candidates = alerts.open
     .filter(a => ASSESSED_KINDS.has(a.kind) && a.diagnosis?.cause === 'clean' && a.assessment?.actions?.length && !a.assessment.content_owner)
     .sort((a, b) => String(a.assessment.assessed_at).localeCompare(String(b.assessment.assessed_at)));
   const picks = [];
@@ -76,7 +75,7 @@ export function pickAssessedPage({ config, cwd = process.cwd(), today = new Date
     for (const url of alertUrls(alert)) {
       const slug = slugForUrl(url, config, pairs) ?? recipeKeyForUrl(url, config);
       if (!slug || blocked.has(slug)) continue;
-      const rewrittenSince = (improvements.entries || []).some(e => e.slug === slug && !e.failed && e.date >= alert.assessment.assessed_at);
+      const rewrittenSince = improvements.entries.some(e => e.slug === slug && !e.failed && e.date >= alert.assessment.assessed_at);
       if (rewrittenSince) continue;
       // A rewrite already did not help and the assessment names the sibling it duplicates: that is a merge (pickMergePage).
       if (alert.assessment.merge_into && (alert.assessment.merge_proposed_at || rewrittenBefore(improvements, slug, alert.assessment.assessed_at))) continue;
@@ -90,7 +89,7 @@ export function pickAssessedPage({ config, cwd = process.cwd(), today = new Date
 
 // A merged rewrite of the page from before the given day.
 function rewrittenBefore(improvements, slug, day) {
-  return (improvements.entries || []).some(e => e.slug === slug && !e.failed && !e.revert && !e.prune && e.merged_at && e.date < day);
+  return improvements.entries.some(e => e.slug === slug && !e.failed && !e.revert && !e.prune && e.merged_at && e.date < day);
 }
 
 export const PRUNE_REWRITES = 2;
@@ -114,7 +113,7 @@ export function pickPrunePage({ config, cwd = process.cwd(), today = new Date(),
   const indexed = new Set((entries || []).filter(e => isIndexed(e)).map(e => trimSlash(e.url)));
   const isIndexedSlug = slug => indexed.has(`${trimSlash(config.base_url)}/${slug}`);
   const cutoff = format(new Date(today.getTime() - PRUNE_WAIT_DAYS * 24 * 60 * 60 * 1000));
-  const candidates = (alerts.open || [])
+  const candidates = alerts.open
     .filter(a => a.kind === 'deindexed' && a.diagnosis?.cause === 'clean' && !a.prune_proposed_at && !a.assessment?.content_owner)
     // A merge comes first: it keeps what is worth keeping, a removal does not.
     .filter(a => !(a.assessment?.merge_into && !a.assessment.merge_proposed_at))
@@ -123,7 +122,7 @@ export function pickPrunePage({ config, cwd = process.cwd(), today = new Date(),
   for (const alert of candidates) {
     const slug = alertUrls(alert).map(u => slugForUrl(u, config, pairs)).find(Boolean);
     if (!slug || excluded.has(slug) || !bySlug.has(slug)) continue;
-    const rewrites = (improvements.entries || []).filter(e => e.slug === slug && !e.failed && !e.revert && !e.prune && e.merged_at);
+    const rewrites = improvements.entries.filter(e => e.slug === slug && !e.failed && !e.revert && !e.prune && e.merged_at);
     if (rewrites.length < PRUNE_REWRITES) continue;
     if (rewrites.map(e => e.merged_at).sort().at(-1) > cutoff) continue;
     const related = parseFrontmatter(bySlug.get(slug).markdown).parsed?.related_pages;

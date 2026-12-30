@@ -22,7 +22,7 @@ export function stripHtml(html) {
 
 /**
  * Fetch a list of absolute URLs in parallel and return successful ones with stripped text.
- * Failures (network errors, non-2xx, oversize bodies) are filtered out silently.
+ * Failures (network errors, non-2xx) are filtered out silently.
  *
  * @param {string[]} urls - absolute URLs to fetch
  * @param {object} [options]

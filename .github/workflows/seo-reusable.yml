@@ -339,7 +339,6 @@ jobs:
             fi
             echo "Gating PR #$PR_NUM ($PR_URL)"
 
-            # Changed markdown files in the PR
             local MD
             mapfile -t MD < <(gh pr view "$PR_NUM" --json files -q '.files[].path' | grep -E '\.md$' || true)
             if [ ${#MD[@]} -eq 0 ]; then

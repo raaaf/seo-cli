@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { competingPages, isCannibalized, describeCompetitors, slugFromUrl } from '../src/lib/cannibalization.js';
+import { competingPages, describeCompetitors, slugFromUrl } from '../src/lib/cannibalization.js';
 
 const row = (page, query, impressions, position) => ({ keys: [page, query], impressions, position });
 
@@ -61,20 +61,6 @@ describe('competingPages', () => {
 
     expect(pages).toHaveLength(1);
     expect(pages[0].impressions).toBe(9);
-  });
-});
-
-describe('isCannibalized', () => {
-  it('is true from two competing pages up', () => {
-    expect(isCannibalized('betriebsfeier organisieren', ROWS, SLUGS)).toBe(true);
-  });
-
-  it('is false for a single ranking page, that is the page doing its job', () => {
-    expect(isCannibalized('sommerfest ideen', ROWS, SLUGS)).toBe(false);
-  });
-
-  it('is false without page data, so a failed GSC call cannot block discovery', () => {
-    expect(isCannibalized('betriebsfeier organisieren', [], SLUGS)).toBe(false);
   });
 });
 

@@ -40,34 +40,30 @@ export async function initCommand() {
 
   // Step 3: Claude reads the site and extracts everything
   let siteData = {};
-  if (bootstrap.gsc_property) {
-    process.stdout.write(chalk.blue(`\nAnalysing ${bootstrap.gsc_property}...`));
-    try {
-      siteData = await analyzeSite(bootstrap.gsc_property);
-      process.stdout.write(chalk.green(' done.\n\n'));
-      console.log(chalk.gray(`  Topic:    ${siteData.topic}`));
-      console.log(chalk.gray(`  Clusters: ${(siteData.clusters || []).join(', ')}`));
-      console.log(chalk.gray(`  CTA:      ${siteData.primary_cta}`));
-      console.log(chalk.gray(`  Locale:   ${siteData.locale}`));
-      console.log('');
+  process.stdout.write(chalk.blue(`\nAnalysing ${bootstrap.gsc_property}...`));
+  try {
+    siteData = await analyzeSite(bootstrap.gsc_property);
+    process.stdout.write(chalk.green(' done.\n\n'));
+    console.log(chalk.gray(`  Topic:    ${siteData.topic}`));
+    console.log(chalk.gray(`  Clusters: ${(siteData.clusters || []).join(', ')}`));
+    console.log(chalk.gray(`  CTA:      ${siteData.primary_cta}`));
+    console.log(chalk.gray(`  Locale:   ${siteData.locale}`));
+    console.log('');
 
-      // Generate style doc from website copy
-      const styleDocPath = detected.style_doc || 'docs/writing-style.md';
-      process.stdout.write(chalk.blue(`  Analysing writing style...`));
-      try {
-        await generateStyleDoc(bootstrap.gsc_property, styleDocPath, cwd);
-        detected.style_doc = styleDocPath;
-        process.stdout.write(chalk.green(` saved to ${styleDocPath}\n\n`));
-      } catch (e) {
-        process.stdout.write(chalk.yellow(` skipped (${e.message})\n\n`));
-      }
+    const styleDocPath = detected.style_doc || 'docs/writing-style.md';
+    process.stdout.write(chalk.blue(`  Analysing writing style...`));
+    try {
+      await generateStyleDoc(bootstrap.gsc_property, styleDocPath, cwd);
+      detected.style_doc = styleDocPath;
+      process.stdout.write(chalk.green(` saved to ${styleDocPath}\n\n`));
     } catch (e) {
-      process.stdout.write(chalk.yellow(` failed (${e.message})\n\n`));
+      process.stdout.write(chalk.yellow(` skipped (${e.message})\n\n`));
     }
+  } catch (e) {
+    process.stdout.write(chalk.yellow(` failed (${e.message})\n\n`));
   }
 
   // Step 4: only confirm/override what Claude extracted + landing path
-  // Locale choices for the list prompt
   const localeChoices = [
     { name: 'German only', value: ['de'] },
     { name: 'English only', value: ['en'] },

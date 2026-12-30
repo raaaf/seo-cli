@@ -47,7 +47,7 @@ function renderProject(summary) {
     : chalk.dim('empty');
   lines.push('  ' + pad(chalk.dim('Backlog'), 18) + backlogText);
 
-  if (rank && rank.rows && rank.rows.length) {
+  if (rank && rank.rows.length) {
     const tag = rank.live ? chalk.green('live') : chalk.dim(`snapshot ${rank.snapshotDate}`);
     lines.push(
       '  ' + pad(chalk.dim('Rankings'), 18) +

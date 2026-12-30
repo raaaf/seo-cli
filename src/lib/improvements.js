@@ -4,7 +4,7 @@ import { format } from './date.js';
 
 export const IMPROVEMENTS_FILE = 'seo/improvements.json';
 
-// Weeks a page is off the improvement list after being rewritten. Long enough
+// Days a page is off the improvement list after being rewritten. Long enough
 // for Search Console to show whether the rewrite moved anything.
 export const COOLDOWN_DAYS = 56;
 

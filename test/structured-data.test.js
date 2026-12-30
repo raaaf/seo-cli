@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractJsonLd, fieldGaps, pageCheck, recommendedGaps, structuredDataFindings } from '../src/lib/structured-data.js';
+import { extractJsonLd, fieldGaps, pageCheck, structuredDataFindings } from '../src/lib/structured-data.js';
 import { onPageFindings } from '../src/lib/onpage.js';
 
 const page = (...scripts) => `<html><head><title>T</title>${scripts.map(s => `<script type="application/ld+json">${s}</script>`).join('')}</head><body></body></html>`;
@@ -83,8 +83,6 @@ describe('field gaps per rich result type', () => {
 
   it('turns required gaps into findings and finds entities inside @graph', () => {
     expect(find(page(JSON.stringify({ '@graph': [{ '@type': 'WebPage' }, { '@type': 'Recipe', image: 'i' }] })))).toEqual(['required:Recipe.name']);
-    expect(recommendedGaps(page(JSON.stringify({ '@type': 'Recipe', name: 'R', image: 'i' })))).toContain('Recipe.recipeCategory');
-    expect(recommendedGaps('{ nope')).toEqual([]);
   });
 });
 

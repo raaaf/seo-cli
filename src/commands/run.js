@@ -565,7 +565,6 @@ export async function runCommand(opts) {
         rybbit = await rybbitReport({ config, cwd, dryRun, warnings: report.warnings });
         report.rybbit = rybbit.report;
       } catch (e) {
-        rybbit = null;
         report.warnings.push(`Rybbit: ${String(e.message).split('\n')[0]}`);
         report.rybbit = { error: 'error' };
       }

@@ -88,7 +88,6 @@ export async function generatePage(keyword, config, cwd = process.cwd(), validat
   // pushes the `---` frontmatter off the first line and makes it unparseable.
   markdown = stripCodeFence(markdown);
 
-  // Replace schema placeholders
   const baseUrl = (config.base_url || '').replace(/\/$/, '');
   const localePath = config.locale === (config.locales?.[0] ?? config.locale) ? '' : `/${config.locale}`;
   const canonicalUrl = `${baseUrl}${localePath}/${keyword.target_slug}`;

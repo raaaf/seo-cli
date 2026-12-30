@@ -46,5 +46,5 @@ export async function submitIndexNow({
     throw new Error(`IndexNow returned ${res.status}: ${text}`);
   }
 
-  return { status: res.status, ok: true };
+  return { status: res.status };
 }

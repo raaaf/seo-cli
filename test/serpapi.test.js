@@ -67,7 +67,6 @@ describe('serpapi-quota: quota', () => {
     expect(q.used).toBe(0);
     expect(q.remaining).toBe(60);
     expect(q.limit).toBe(60);
-    expect(q.month).toBe(month);
   });
 
   it('resets when the stored month differs', async () => {

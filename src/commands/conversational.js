@@ -10,7 +10,6 @@ const BUCKET_LABEL = {
   artefact: 'Artefacts (AI Mode replies logged as queries)',
   tracker_probe: 'Tracker probes (AI-visibility tools)',
   conversational: 'Conversational (real questions, unphrased as keywords)',
-  keyword: 'Keyword (ordinary search, not reported)',
 };
 
 /** GSC rows for the project in the shape groupConversational expects. */

@@ -12,7 +12,7 @@ const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', ma
  * of the day). The stored crawl times are frozen, so the rows carry no crawl recency. A snapshot with
  * unchecked entries is skipped, as in the live path. Rows already in the file win. Returns the number added.
  */
-export function backfillHistory(cwd) {
+function backfillHistory(cwd) {
   const log = git(cwd, ['log', '--format=%H %cI', '--', INDEX_STATUS_FILE]).split('\n').filter(Boolean);
   const existing = loadHistory(cwd);
   const known = new Set(existing.map(r => r.date));

@@ -251,7 +251,7 @@ const queryTableOf = target => (target.queries.length
   : '(no Search Console data yet)');
 
 /** Writes the overlay fields for `target` (Sonnet, through the batch API unless disabled). */
-export async function generateOverlay({ target, config, cwd, catalog, recipes = null, current, validatorFeedback = null }) {
+async function generateOverlay({ target, config, cwd, catalog, recipes = null, current, validatorFeedback = null }) {
   const { type, id } = parseOverlayKey(target.slug);
   const feedback = validatorFeedback
     ? `The previous attempt failed validation. Fix these issues:\n${validatorFeedback.errors.map(e => `- ${e}`).join('\n')}`
