@@ -531,4 +531,18 @@ describe('discover exclude_terms', () => {
     expect(data.keywords.find(k => k.keyword === 'webflow freelancer')).toBeUndefined();
     expect(getSerp).not.toHaveBeenCalled();
   });
+
+  it('scores a keyword again that was only skipped because "ohne" counted as a filler word', async () => {
+    mkdirSync(join(dir, 'seo'), { recursive: true });
+    writeFileSync(join(dir, 'seo/keywords.json'), JSON.stringify({ keywords: [
+      { keyword: 'hochzeit ohne standesamt', status: 'skip', score: 0, note: 'Word-order variant of "hochzeit standesamt"' },
+    ] }));
+    querySearchAnalytics.mockResolvedValue([{ keyword: 'hochzeit ohne standesamt', impressions: 50, clicks: 0, ctr: 0, position: 12 }]);
+    complete.mockResolvedValue({ score: 9, type: 'guide', intent: 'informational', target_slug: 'hochzeit-ohne-standesamt', expected_entities: [], content_gaps: [] });
+
+    const data = await discover(config, dir);
+
+    expect(data.keywords).toHaveLength(1);
+    expect(data.keywords[0]).toMatchObject({ status: 'proposed', score: 9 });
+  });
 });

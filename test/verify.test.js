@@ -44,6 +44,14 @@ afterEach(() => {
 });
 
 describe('runVerify', () => {
+  it('verifies a counterpart page', async () => {
+    write('seo.config.yaml', `${CONFIG}counterpart_locale: en\n`);
+    write('content/landing/en/rate.md', PAGE);
+    complete.mockResolvedValue({ findings: [], statute_checks: [] });
+    const { report } = await runVerify(['content/landing/en/rate.md'], {}, cwd, deps);
+    expect(report.pages.map(p => p.file)).toEqual(['content/landing/en/rate.md']);
+  });
+
   it('patches a wrong figure, re-verifies the patched page and exits 0', async () => {
     complete
       .mockResolvedValueOnce({ findings: [finding({ quote: 'Toggl ist für fünf Nutzer kostenlos.', replacement: 'Toggl ist für drei Nutzer kostenlos.' })], statute_checks: [] })

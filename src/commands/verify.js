@@ -15,7 +15,8 @@ const EXIT_BLOCKED = 3;
 // The locale of a landing page from its path, null for a markdown file outside every landing directory.
 function localeOfFile(config, file) {
   const clean = String(file).replace(/^\.\//, '');
-  const locales = config.locales?.length ? config.locales : [defaultLocale(config)];
+  // The counterpart first: its directory may sit inside the default one.
+  const locales = [config.counterpart_locale, ...(config.locales?.length ? config.locales : [defaultLocale(config)])].filter(Boolean);
   return locales.find(l => clean.startsWith(`${localeLandingPath(config, l).replace(/^\.\//, '').replace(/\/*$/, '')}/`)) ?? null;
 }
 

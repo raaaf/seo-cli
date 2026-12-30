@@ -9,7 +9,7 @@ import { format } from '../lib/date.js';
 import { getExistingTitles, getExistingSlugs } from '../lib/landings.js';
 import { fillTemplate } from '../lib/template.js';
 import { icpBlock } from './generate.js';
-import { findTokenSetDuplicate } from '../lib/similarity.js';
+import { findTokenSetDuplicate, isSameTokenSet } from '../lib/similarity.js';
 import { matchExcludedTerm } from '../lib/exclude-terms.js';
 import { competingPages, describeCompetitors } from '../lib/cannibalization.js';
 import { formatCatalog, pageRulesSection } from '../lib/catalog.js';
@@ -77,6 +77,12 @@ export async function discover(config, cwd = process.cwd(), { catalog = null } =
   }
 
   const data = loadKeywords(cwd);
+  // A recorded word-order variant that no longer is one was skipped while 'ohne' and 'without'
+  // counted as filler words: forget it, so it is scored again.
+  data.keywords = data.keywords.filter((k) => {
+    const variantOf = k.status === KEYWORD_STATUS.SKIP && /^Word-order variant of "(.+)"$/.exec(k.note ?? '')?.[1];
+    return !variantOf || isSameTokenSet(k.keyword, variantOf);
+  });
   const existingSlugs = data.keywords.map(k => k.target_slug).filter(Boolean);
   const doneKeywords = new Set(
     data.keywords.filter(k => [KEYWORD_STATUS.DONE, KEYWORD_STATUS.SKIP, KEYWORD_STATUS.PR_OPENED].includes(k.status)).map(k => k.keyword)

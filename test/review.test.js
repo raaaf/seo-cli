@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 const complete = vi.fn();
 vi.mock('../src/lib/claude.js', () => ({ complete: (...a) => complete(...a) }));
 
-const { reviewPage, unresolvedSeverity } = await import('../src/steps/review.js');
+const { reviewPage, unresolvedSeverity, settleReview } = await import('../src/steps/review.js');
 const { BudgetExceededError } = await import('../src/lib/budget.js');
 
 const config = { locale: 'de', landing_path: 'content/landing/de/', site_name: 'acme' };
@@ -205,3 +205,44 @@ describe('reviewPage', () => {
     expect(findings).toEqual([]);
   });
 });
+
+describe('settleReview', () => {
+  // A page with an old defect; "far too long" is what a patch can newly break.
+  const check = (md) => {
+    const errors = ['Body too short', ...(md.includes('far too long') ? ['meta_title too long'] : [])];
+    return { ok: false, errors, warnings: [] };
+  };
+  const patch = (quote, replacement, severity) => ({ quote, replacement, severity, applied: true });
+
+  it('keeps a patch on a page that already had a validation error', () => {
+    const settled = settleReview('10 Jahre', { markdown: '8 Jahre', findings: [patch('10', '8', 'high')] }, check);
+
+    expect(settled).toMatchObject({ markdown: '8 Jahre', severity: null });
+  });
+
+  it('leaves out only the patch that breaks validation', () => {
+    const findings = [patch('10 Jahre', '8 Jahre', 'high'), patch('Titel', 'far too long', 'medium')];
+
+    const settled = settleReview('Titel: 10 Jahre', { markdown: 'far too long: 8 Jahre', findings }, check);
+
+    expect(settled).toMatchObject({ markdown: 'Titel: 8 Jahre', patchesDropped: true, severity: null });
+  });
+});
+
+describe('settleReview against errors the page already had', () => {
+  const settle = (errorsFor) => settleReview('old claim', {
+    markdown: 'new claim',
+    findings: [{ severity: 'medium', quote: 'old claim', replacement: 'new claim', applied: true }],
+  }, (md) => ({ ok: false, errors: errorsFor(md === 'new claim'), warnings: [] }));
+
+  it('compares by rule, and counts only a worse value as new', () => {
+    const same = (patched) => [
+      `Body too short: ${patched ? 752 : 750} words (min 800)`,
+      `Unsourced statistic: add a source link or a sources: entry, or say it without the figure: "${patched ? 'new' : 'old'} 40 percent"`,
+    ];
+
+    expect(settle(same).markdown).toBe('new claim');
+    expect(settle((patched) => [`Body too short: ${patched ? 700 : 750} words (min 800)`]).markdown).toBe('old claim');
+  });
+});
+

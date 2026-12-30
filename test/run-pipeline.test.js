@@ -52,9 +52,9 @@ vi.mock('../src/commands/improve.js', () => ({
   publishImprove: (...a) => publishImprove(...a),
   preparePrune: (...a) => preparePrune(...a),
 }));
-vi.mock('../src/steps/review.js', () => ({
+vi.mock('../src/steps/review.js', async (orig) => ({
+  ...(await orig()),
   reviewPage: (...a) => reviewPage(...a),
-  unresolvedSeverity: () => null,
 }));
 vi.mock('../src/steps/pr.js', () => ({ createPRs: (...a) => createPRs(...a) }));
 vi.mock('../src/lib/state.js', () => ({ commitState: (...a) => commitState(...a) }));
@@ -528,6 +528,17 @@ describe('run-pipeline', () => {
     expect(logs.join('\n')).toMatch(/fact check did not run: Claude returned no JSON/);
     expect(data.keywords[0].status).toBe('proposed');
     expect(createPRs).not.toHaveBeenCalled();
+  });
+
+  it('drops a page whose high-severity fix breaks validation instead of publishing the unpatched one', async () => {
+    discover.mockResolvedValue(keywordsData());
+    reviewPage.mockResolvedValue({ markdown: 'patched', findings: [{ severity: 'high', applied: true }] });
+    validate.mockImplementation((md) => ({ ok: md !== 'patched', errors: [], warnings: [] }));
+
+    await run();
+
+    expect(createPRs).not.toHaveBeenCalled();
+    expect(loadKeywords(dir).keywords[0].status).toBe('validation_failed');
   });
 
   it('marks a keyword validation_failed after two failed attempts and opens no PR', async () => {

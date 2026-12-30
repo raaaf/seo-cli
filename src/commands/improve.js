@@ -13,7 +13,7 @@ import { loadAlerts, saveAlerts } from '../lib/watch.js';
 import { loadImprovements, saveImprovements, recordImprovement, slugsInCooldown, parseOverlayKey } from '../lib/improvements.js';
 import { fetchPagePerformance, selectPage, improvePage, keywordFor, targetedPage } from '../steps/improve.js';
 import { validate } from '../steps/validate.js';
-import { reviewPage, unresolvedSeverity } from '../steps/review.js';
+import { reviewPage, settleReview } from '../steps/review.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { linkAlternates } from '../steps/counterpart.js';
 import { generateValidatedCounterpart } from '../steps/counterpart-loop.js';
@@ -160,15 +160,17 @@ export async function prepareImprove(opts = {}, cwd = process.cwd()) {
   let finalMarkdown = markdown;
   let factCheckError = null;
   if (config.fact_check !== false && !dryRun) {
-    const { markdown: reviewed, findings, unchecked, error } = await reviewPage(markdown, keywordLike, config, cwd);
+    const review = await reviewPage(markdown, keywordLike, config, cwd);
+    const { unchecked, error } = review;
     // A human reviews this PR, so keep the rewrite but tell them to check the facts.
     if (unchecked) factCheckError = error;
-    if (unresolvedSeverity(findings) === 'high') {
+    const settled = settleReview(markdown, review, md => validate(md, keywordLike, validateOpts));
+    if (settled.severity === 'high') {
       console.log(chalk.red(`  Improvement discarded: unresolved factual error in the rewrite of ${page.slug}`));
       if (holdsOnFailure(page)) recordFailure(page.slug, cwd);
       return null;
     }
-    if (reviewed !== markdown && validate(reviewed, keywordLike, validateOpts).ok) finalMarkdown = reviewed;
+    finalMarkdown = settled.markdown;
   }
 
   // The counterpart adapts the already-checked rewrite, so it is not fact-checked
@@ -266,15 +268,17 @@ async function prepareFaq(page, { config, cwd, dryRun, validateOpts }) {
   const keywordLike = keywordFor(page);
   let markdown = result.markdown;
   if (config.fact_check !== false && !dryRun) {
-    const { markdown: reviewed, findings, unchecked } = await reviewPage(markdown, keywordLike, config, cwd);
+    const review = await reviewPage(markdown, keywordLike, config, cwd);
+    const { unchecked } = review;
     const faqOf = (md) => JSON.stringify(parseFrontmatter(md).parsed?.faq ?? null);
+    const settled = settleReview(markdown, review, md => validate(md, keywordLike, validateOpts));
     // An answer the fact check could not confirm is not shipped: there is no human between this PR and the site.
-    if (unchecked || unresolvedSeverity(findings) === 'high' || (result.counterpart && faqOf(reviewed) !== faqOf(markdown))) {
+    if (unchecked || settled.severity === 'high' || (result.counterpart && faqOf(settled.markdown) !== faqOf(markdown))) {
       console.log(chalk.red(`  FAQ answers discarded: the fact check of ${page.slug} ${unchecked ? 'did not run' : 'found an error'}`));
       recordFailure(page.slug, cwd);
       return null;
     }
-    if (reviewed !== markdown && validate(reviewed, keywordLike, validateOpts).ok) markdown = reviewed;
+    markdown = settled.markdown;
   }
   if (dryRun) {
     console.log(chalk.cyan(`\n--- ${page.slug} (FAQ) ---\n`));
@@ -443,7 +447,7 @@ export function preparePrune({ slug, into, alert_id }, { config, cwd = process.c
   const week = isoWeek();
   const merge = buildMergeFiles({ survivor: into, mergeFrom: [slug], config, cwd });
   const manual = merge.counterparts.filter(c => c.manualRedirect)
-    .map(c => `- Weiterleitung von \`/${merge.counterpartPrefix ? `${merge.counterpartPrefix}/` : ''}${c.slug}\` auf \`${c.to}\` von Hand anlegen.`);
+    .map(c => `- Weiterleitung von \`${merge.counterpartPrefix}/${c.slug}\` auf \`${c.to}\` von Hand anlegen.`);
   const body = [
     `> **Wartet auf dein Okay.** Google zeigt /${slug} nicht in der Suche, obwohl die Seite ${rewrites}-mal überarbeitet wurde und die letzte Überarbeitung mindestens ${waitDays} Tage live ist. Dieser PR nimmt sie heraus: /${slug} wird gelöscht und auf /${into} weitergeleitet, eine indexierte Seite mit verwandtem Thema. Er bleibt als Entwurf offen, bis du zustimmst; schließt du ihn, wird die Seite nicht noch einmal vorgeschlagen.`,
     '',
