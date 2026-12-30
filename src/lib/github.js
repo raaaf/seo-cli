@@ -37,13 +37,13 @@ export async function openPR({ repo, branch, title, body, baseBranch, draft = fa
   return res.data.html_url;
 }
 
-// Current state of a PR, by number or by html url: 'open', 'merged' or 'closed'
+// Current state of a PR, by html url: 'open', 'merged' or 'closed'
 // (closed without merge). Used to reconcile keyword and improvement status.
-export async function getPR({ repo, number, url }) {
+export async function getPR({ repo, url }) {
   const [owner, name] = repo.split('/');
   const octokit = getOctokit(owner);
-  const pullNumber = number ?? Number(String(url).match(/\/pull\/(\d+)\/?$/)?.[1]);
-  if (!Number.isInteger(pullNumber)) throw new Error(`Not a pull request reference: ${url ?? number}`);
+  const pullNumber = Number(String(url).match(/\/pull\/(\d+)\/?$/)?.[1]);
+  if (!Number.isInteger(pullNumber)) throw new Error(`Not a pull request reference: ${url}`);
 
   const { data } = await octokit.pulls.get({ owner, repo: name, pull_number: pullNumber });
   const state = data.merged ? 'merged' : data.state === 'open' ? 'open' : 'closed';
@@ -119,7 +119,7 @@ async function buildCommit(octokit, { owner, name, files, message, parentSha }) 
 // Creates a new branch off baseBranch. Never overwrites: an existing branch
 // throws with code BRANCH_EXISTS so the caller can skip instead of clobbering
 // an open PR's history. Without a baseBranch it starts from the repo's default branch.
-export async function createBranchAndCommit({ files, message, cwd: _cwd, repo, baseBranch, branch = `seo/${isoWeek()}` }) {
+export async function createBranchAndCommit({ files, message, repo, baseBranch, branch = `seo/${isoWeek()}` }) {
   const [owner, name] = repo.split('/');
   const octokit = getOctokit(owner);
   baseBranch ??= await getDefaultBranch({ repo });

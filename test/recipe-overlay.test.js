@@ -117,11 +117,9 @@ describe('recipe overlay: prepareOverlay', () => {
     complete.mockReset();
     resetRecipeCatalogCache();
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.stubGlobal('fetch', vi.fn());
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
     rmSync(dir, { recursive: true, force: true });
   });
   // The catalog goes into the module cache through an injected fetch, so prepareOverlay never hits the network.

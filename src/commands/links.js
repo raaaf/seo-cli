@@ -70,7 +70,7 @@ export async function linksCommand(opts = {}, cwd = process.cwd()) {
   const week = isoWeek();
   const branch = `seo/links/${week}`;
   try {
-    await createBranchAndCommit({ files, message: `seo: internal links (${week})`, cwd, repo: config.repo, branch });
+    await createBranchAndCommit({ files, message: `seo: internal links (${week})`, repo: config.repo, branch });
   } catch (e) {
     if (e.code !== 'BRANCH_EXISTS') throw e;
     console.log(chalk.yellow(`  Links skipped: branch ${branch} already exists (an earlier PR is still open)`));

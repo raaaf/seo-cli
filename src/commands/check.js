@@ -51,9 +51,7 @@ export async function checkCommand(files, opts = {}) {
   const strict = wantsStrict(cwd, opts.strict);
   const keywordsData = loadKeywords(cwd);
 
-  const targets = (files && files.length)
-    ? files
-    : [];
+  const targets = files;
 
   if (targets.length === 0) {
     console.error(chalk.red('seo check: no markdown files given. Pass the PR\'s changed .md files as arguments.'));
@@ -148,12 +146,12 @@ export async function checkCommand(files, opts = {}) {
     results.push({ file, ok: errors.length === 0, errors, warnings });
   }
 
-  const failed = results.filter(r => (r.errors || []).length > 0);
+  const failed = results.filter(r => r.errors.length > 0);
   const report = {
     ok: failed.length === 0,
     checked: results.length,
     failed: failed.length,
-    pages: results.map(r => ({ file: r.file, errors: r.errors || [], warnings: r.warnings || [] })),
+    pages: results.map(r => ({ file: r.file, errors: r.errors, warnings: r.warnings })),
   };
 
   // Machine-readable line for CI to parse (prefixed for easy grep)

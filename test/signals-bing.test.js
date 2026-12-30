@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { aggregateQueries, filterQueries, bingQuestionsFor } from '../src/lib/signals/bing.js';
 
-// Assumption: `now` is a Date.
 const now = new Date('2026-10-08T00:00:00Z');
 const DAY = 86400000;
 const row = (Query, Impressions, Clicks, AvgImpressionPosition, daysAgo) => ({

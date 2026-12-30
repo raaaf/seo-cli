@@ -37,7 +37,7 @@ export function highestYear(text, currentYear) {
 
 // `updated:` as YYYY-MM-DD (an unquoted date is a Date for the YAML parser), null when missing or odd.
 function updatedDay(parsed) {
-  const raw = parsed?.updated instanceof Date ? parsed.updated.toISOString() : parsed?.updated;
+  const raw = parsed.updated instanceof Date ? parsed.updated.toISOString() : parsed.updated;
   const day = typeof raw === 'string' ? raw.slice(0, 10) : null;
   return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
 }
@@ -49,8 +49,8 @@ function updatedDay(parsed) {
 export function staleReason(markdown, today) {
   const currentYear = Number(today.slice(0, 4));
   const { parsed, body } = parseFrontmatter(markdown);
-  const h1 = parsed?.hero?.headline ?? /^#\s+(.+)$/m.exec(body ?? '')?.[1];
-  const year = highestYear([parsed?.meta_title, parsed?.meta_description, h1].filter(Boolean).join(' | '), currentYear);
+  const h1 = parsed.hero?.headline ?? /^#\s+(.+)$/m.exec(body)?.[1];
+  const year = highestYear([parsed.meta_title, parsed.meta_description, h1].filter(Boolean).join(' | '), currentYear);
   if (year !== null && year < currentYear) return `title, description or headline still say ${year}`;
   const updated = updatedDay(parsed);
   if (updated && updated <= addDays(today, -STALE_UPDATED_DAYS)) return `last updated ${updated}, more than ${STALE_UPDATED_DAYS} days ago`;

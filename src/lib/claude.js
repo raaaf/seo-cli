@@ -8,8 +8,7 @@ const MAX_RETRIES = 4;
 const BASE_RETRY_MS = 5000;
 const MAX_RETRY_MS = 60000;
 
-// Exported so tests can shrink it instead of waiting on a real 30s interval.
-export const BATCH_POLL_MS = 30000;
+const BATCH_POLL_MS = 30000;
 
 let client;
 function getClient() {

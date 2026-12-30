@@ -22,7 +22,7 @@ const GSC_GUARDRAIL = readFileSync(new URL('../prompts/_gsc-guardrail.md', impor
 
 const MAX_ATTEMPTS = 2;
 // New entries per page and run: a FAQ grows step by step, each step measured.
-export const MAX_NEW_ENTRIES = 3;
+const MAX_NEW_ENTRIES = 3;
 // Standard projects have no FAQ cap in `validate`; this keeps the list readable.
 const STANDARD_FAQ_MAX = 8;
 

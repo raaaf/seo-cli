@@ -66,7 +66,7 @@ function normalizeRow(r) {
   };
 }
 
-// Build snapshot metrics + week-over-week movers from the stored rankings CSVs.
+// Build snapshot metrics + earliest-to-latest movers from the stored rankings CSVs.
 function rankingStats(projectPath) {
   const dir = join(projectPath, 'seo/rankings');
   if (rankingStatsCache.has(dir)) return rankingStatsCache.get(dir);
@@ -161,7 +161,6 @@ export function classifyDecay(pages) {
   });
 }
 
-// Derive actionable next steps from funnel + snapshot.
 function buildSuggestions({ counts, backlog, rank, cutoff }) {
   const out = [];
 
@@ -295,7 +294,6 @@ function projectDraws(dir) {
   }
 }
 
-// Aggregate everything the dashboard shows for one project.
 export async function projectSummary(project, { live = false, now = new Date() } = {}) {
   const kw = loadKeywords(project.path);
   const counts = {};

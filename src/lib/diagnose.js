@@ -67,16 +67,14 @@ const hasNoindex = (value) => /noindex/i.test(value ?? '');
 // One header value (several headers arrive joined by ","). `name: directive` addresses one bot and
 // holds for the directives after it, so only a googlebot prefix or none counts.
 function headerNoindex(value) {
-  return String(value ?? '').split('\n').some((line) => {
-    let applies = true;
-    return line.split(',').some((part) => {
-      const m = part.match(/^\s*([a-z][\w-]*)\s*:\s*(.*)$/i);
-      if (m && m[1].toLowerCase() !== 'unavailable_after') {
-        applies = m[1].toLowerCase() === 'googlebot';
-        return applies && hasNoindex(m[2]);
-      }
-      return applies && hasNoindex(part);
-    });
+  let applies = true;
+  return String(value ?? '').split(',').some((part) => {
+    const m = part.match(/^\s*([a-z][\w-]*)\s*:\s*(.*)$/i);
+    if (m && m[1].toLowerCase() !== 'unavailable_after') {
+      applies = m[1].toLowerCase() === 'googlebot';
+      return applies && hasNoindex(m[2]);
+    }
+    return applies && hasNoindex(part);
   });
 }
 

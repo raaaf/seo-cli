@@ -6,14 +6,12 @@ import { parseFrontmatter } from './frontmatter.js';
 export function detectProject(cwd) {
   const hints = {};
 
-  // GitHub repo from git remote
   try {
     const remote = execSync('git remote get-url origin', { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     const match = remote.match(/github\.com[:/](.+?)(?:\.git)?$/);
     if (match) hints.repo = match[1];
   } catch {}
 
-  // Landing path
   const landingCandidates = [
     'resources/landing/de',
     'resources/landing',
@@ -27,17 +25,12 @@ export function detectProject(cwd) {
     }
   }
 
-  // Style doc
   for (const p of ['docs/writing-style.md', 'content/writing-style-rafael.md', 'WRITING_STYLE.md']) {
     if (existsSync(join(cwd, p))) {
       hints.style_doc = p;
       break;
     }
   }
-
-  // Locale from lang files or CLAUDE.md
-  if (existsSync(join(cwd, 'lang/de'))) hints.locale = 'de';
-  if (existsSync(join(cwd, 'lang/en')) && !existsSync(join(cwd, 'lang/de'))) hints.locale = 'en';
 
   // Scan existing landing markdowns for clusters + CTA
   if (hints.landing_path) {

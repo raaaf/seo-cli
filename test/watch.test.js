@@ -1,6 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 
-vi.mock('../src/lib/gsc.js', () => ({ getAuth: vi.fn(), rethrowWithAuthHint: (e) => { throw e; } }));
 
 const { trafficWindows, trafficChange, deindexedUrls, evaluateWatch, evaluateHealth, overdueReadings, emptyAlerts, formatAlertDetail } = await import('../src/lib/watch.js');
 

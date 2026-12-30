@@ -235,7 +235,6 @@ function recentChanges(cwd, today, warnings) {
  */
 export async function assessAlerts({ config, cwd = process.cwd(), dryRun = false, warnings = [], waiting = [], today = format(new Date()), fetch = fetchForDiagnosis, gitLog = gitLogDefault, inspect = urls => fetchIndexStatus(config, urls), engagement = [] }) {
   const state = loadAlerts(cwd, warnings);
-  // Almost no page text: the model would invent causes.
   const ledger = loadLedger(cwd);
   const { entries } = loadIndexStatus(cwd);
   const due = [];
@@ -253,6 +252,7 @@ export async function assessAlerts({ config, cwd = process.cwd(), dryRun = false
     if (live && !isWaiting(a, lastChange, live, today)) due.push(a);
     else waiting.push({ alert_id: a.id, last_change: lastChange });
   }
+  // Almost no page text: the model would invent causes.
   for (const a of due.filter(hasNoText)) warnings.push(`Assessment skipped for ${a.id}: page has almost no text (no_text)`);
   const candidates = due
     .filter(a => !hasNoText(a))

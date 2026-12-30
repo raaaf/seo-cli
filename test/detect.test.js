@@ -24,7 +24,6 @@ describe('detect-project', () => {
     const hints = detectProject(dir);
     expect(hints.landing_path).toBe('resources/landing/de/');
     expect(hints.style_doc).toBe('docs/writing-style.md');
-    expect(hints.locale).toBe('de');
     expect(hints.clusters).toEqual(['hochzeit']);
     expect(hints.primary_cta).toBe('contact');
     expect(hints.gsc_property).toBe('https://acme.io');

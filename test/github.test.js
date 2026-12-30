@@ -133,21 +133,21 @@ describe('github-get-pr', () => {
 
   it('tells a closed-unmerged PR from an open one', async () => {
     pr({ state: 'closed', merged: false, merged_at: null });
-    expect((await getPR({ repo: 'o/r', number: 3 })).state).toBe('closed');
+    expect((await getPR({ repo: 'o/r', url: 'https://github.com/o/r/pull/3' })).state).toBe('closed');
     pr({ state: 'open', merged: false, merged_at: null });
-    expect((await getPR({ repo: 'o/r', number: 3 })).state).toBe('open');
+    expect((await getPR({ repo: 'o/r', url: 'https://github.com/o/r/pull/3' })).state).toBe('open');
   });
 
   it('returns the creation timestamp, null when absent', async () => {
     pr({ state: 'open', merged: false, created_at: '2026-10-06T08:00:00Z' });
-    expect((await getPR({ repo: 'o/r', number: 3 })).createdAt).toBe('2026-10-06T08:00:00Z');
+    expect((await getPR({ repo: 'o/r', url: 'https://github.com/o/r/pull/3' })).createdAt).toBe('2026-10-06T08:00:00Z');
     pr({ state: 'open', merged: false });
-    expect((await getPR({ repo: 'o/r', number: 3 })).createdAt).toBeNull();
+    expect((await getPR({ repo: 'o/r', url: 'https://github.com/o/r/pull/3' })).createdAt).toBeNull();
   });
 
   it('returns the head branch name', async () => {
     pr({ state: 'closed', merged: false, head: { ref: 'seo/new/x' } });
-    expect((await getPR({ repo: 'o/r', number: 3 })).headRef).toBe('seo/new/x');
+    expect((await getPR({ repo: 'o/r', url: 'https://github.com/o/r/pull/3' })).headRef).toBe('seo/new/x');
   });
 
   it('rejects a reference without a PR number', async () => {

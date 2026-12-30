@@ -384,7 +384,7 @@ export async function publishImprove(prepared, { config, cwd = process.cwd(), wa
   const held = prepared.auto === false;
 
   try {
-    await createBranchAndCommit({ files: prepared.files, message: prepared.commitMessage, cwd, repo: config.repo, branch });
+    await createBranchAndCommit({ files: prepared.files, message: prepared.commitMessage, repo: config.repo, branch });
   } catch (e) {
     if (e.code !== 'BRANCH_EXISTS') throw e;
     const warning = `Improve skipped: branch ${branch} already exists (an earlier PR for ${prepared.slug} is still open)`;
@@ -563,12 +563,8 @@ function readMeta(slug, config, cwd) {
 }
 
 function readMetaFrom(markdown) {
-  try {
-    const { parsed } = parseFrontmatter(markdown);
-    return { title: parsed.meta_title ?? null, description: parsed.meta_description ?? null };
-  } catch {
-    return null;
-  }
+  const { parsed } = parseFrontmatter(markdown);
+  return { title: parsed.meta_title ?? null, description: parsed.meta_description ?? null };
 }
 
 function buildBody(page, before, after, { factCheckError = null, factChecked = true, warnings = [], counterpart = null, merged = null, newLinks = [] } = {}) {

@@ -123,12 +123,8 @@ export async function discover(config, cwd = process.cwd(), { catalog = null } =
   console.log(chalk.gray(`  ${candidates.length} GSC candidates (pos 8–25, impr >= ${minImpressions})`));
 
   // Greenfield invents keywords instead of reading demand, so it is opt-in
-  // (`greenfield: true` in seo.config.yaml). It used to top up whenever GSC
-  // yielded fewer keywords than the weekly cap, which guaranteed two pages a
-  // week whether or not two topics existed — that is how a site ends up with
-  // six pages answering one question. An empty backlog is now a valid result:
-  // it means the topic space is covered and the week belongs to improving what
-  // already ranks.
+  // (`greenfield: true` in seo.config.yaml): topping up guaranteed duplicate
+  // pages. An empty backlog is a valid result: the topic space is covered.
   let pageRows = null;
   if (candidates.length > 0) {
     pageRows = await fetchPageRows(config);

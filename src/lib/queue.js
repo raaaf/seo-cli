@@ -116,7 +116,7 @@ export function drawArm(entry, { draws = [], exempt = new Set(), today, config =
  * already ran before the queue (the revert phase), each with its own `status` (`opened` counts against
  * the cap). Every returned entry carries `status` (`selected`, `opened`, `deferred`, `blocked`) and,
  * except for selected ones, a `reason`. One slot of the cap is kept for page work (new page, snippet
- * test, overlay). Entries the pooled comparison draws carry `arm`; one of the `holdout` arm that would be
+ * test, overlay, faq). Entries the pooled comparison draws carry `arm`; one of the `holdout` arm that would be
  * chosen gets status `holdout` instead and leaves its room free. Returns `{ queue, warnings }`.
  */
 export function buildQueue({ candidates, executed = [], config = {}, today, alerts = [], changes = [], improvements = { entries: [] }, indexEntries = [], draws = [], exempt = new Set() }) {

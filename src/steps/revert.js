@@ -27,12 +27,12 @@ import * as github from '../lib/github.js';
  */
 
 // A snippet test is measured and taken back like a rewrite.
-export const REVERTIBLE = new Set(['rewrite', 'snippet', 'faq']);
+const REVERTIBLE = new Set(['rewrite', 'snippet', 'faq']);
 
 const lastSegment = (url) => String(url).split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop();
 
 /** Page names (file basenames without .md) a ledger entry stands for: the page and its counterpart. */
-export function pageNames(entry) {
+function pageNames(entry) {
   const names = new Set((entry.urls || []).map(lastSegment).filter(Boolean));
   const overlay = parseOverlayKey(entry.slug);
   names.add(overlay ? overlay.id : entry.slug);

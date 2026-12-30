@@ -10,8 +10,8 @@ const count = (parsed, field) => (Array.isArray(parsed[field]) ? parsed[field].l
 // Portfolio's landing-sync test requires equal steps/checklist/faq counts per
 // counterpart pair, so a drifting count is a validation error, not a warning.
 function structureMismatches(sourceMarkdown, counterpartMarkdown) {
-  const source = parseFrontmatter(sourceMarkdown).parsed ?? {};
-  const target = parseFrontmatter(counterpartMarkdown).parsed ?? {};
+  const source = parseFrontmatter(sourceMarkdown).parsed;
+  const target = parseFrontmatter(counterpartMarkdown).parsed;
   return COUNTED_FIELDS
     .filter(f => count(source, f) !== count(target, f))
     .map(f => `${f} count differs from the source page: ${count(target, f)} instead of ${count(source, f)}`);

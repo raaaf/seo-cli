@@ -58,10 +58,8 @@ describe('track-run: track', () => {
 
     await track({ gsc_property: 'sc-domain:x' }, dir);
 
-    // old oversized content archived, not lost
     expect(existsSync(archivePath)).toBe(true);
     expect(readFileSync(archivePath, 'utf8').startsWith('xxxx')).toBe(true);
-    // fresh weekly CSV with header + today's snapshot
     const fresh = readFileSync(csvPath, 'utf8');
     expect(fresh.startsWith(HEADER)).toBe(true);
     expect(fresh).toContain(`${format(new Date())},https://s/a,q,1.0,1,0,0.0000`);

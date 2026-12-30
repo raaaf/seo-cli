@@ -1,4 +1,3 @@
-import { format } from './date.js';
 import { safeFetch } from './safe-fetch.js';
 import { fetchSignal } from './signals/index.js';
 import { serpAdapter, serpKey, extractFeatures, resolveFeatures } from './signals/serp.js';
@@ -10,10 +9,6 @@ import { assertBudget, adjustSerpapi, loadBudget, budgetLimits, BudgetExceededEr
 // other projects already drained. `left` is null while unknown or unreadable.
 let account = null;
 let accountLoad = null;
-
-function currentMonth() {
-  return format(new Date()).slice(0, 7); // YYYY-MM
-}
 
 async function loadAccount() {
   try {
@@ -33,7 +28,7 @@ export function checkQuota() {
   const used = loadBudget().serpapi.used;
   const projectLeft = limit - used;
   const accountLeft = account ? account.left - (used - account.usedAtLoad) : Infinity;
-  return { used, remaining: Math.min(projectLeft, accountLeft), limit, month: currentMonth() };
+  return { used, remaining: Math.min(projectLeft, accountLeft), limit };
 }
 
 // Cache first (30 days): a hit costs no search and works with an empty quota.

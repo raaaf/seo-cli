@@ -26,7 +26,7 @@ const catalog = makeCatalog();
 
 const words = (n) => Array.from({ length: n }, (_, i) => (i % 2 ? 'shirt' : 'nachteule')).join(' ');
 const GOOD = {
-  meta_title: 'nachteule shirt fuer lange naechte', // 35 chars
+  meta_title: 'nachteule shirt fuer lange naechte',
   meta_description: 'ein shirt fuer alle, die nachts erst richtig wach werden. weiche passform, ruhiges motiv, in den groessen s bis l erhaeltlich.',
   intro: words(60),
 };

@@ -49,7 +49,7 @@ describe('submitIndexNow', () => {
       fetchImpl,
     });
 
-    expect(result).toEqual({ status: 202, ok: true });
+    expect(result).toEqual({ status: 202 });
     expect(fetchImpl).toHaveBeenCalledWith(
       'https://api.indexnow.org/indexnow',
       expect.objectContaining({
@@ -74,7 +74,7 @@ describe('submitIndexNow', () => {
       urls: ['https://acme.io/a'],
       fetchImpl,
     });
-    expect(result).toEqual({ status: 200, ok: true });
+    expect(result).toEqual({ status: 200 });
   });
 
   it('throws with the status and response text on other statuses', async () => {

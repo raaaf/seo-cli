@@ -54,14 +54,6 @@ export function competingPages(keyword, pageRows = [], landingSlugs = []) {
   return [...bySlug.values()].sort((a, b) => b.impressions - a.impressions);
 }
 
-/**
- * True when the query is already contested by `threshold` or more of our pages.
- * Two is the point where the pages measurably hold each other down.
- */
-export function isCannibalized(keyword, pageRows, landingSlugs, threshold = 2) {
-  return competingPages(keyword, pageRows, landingSlugs).length >= threshold;
-}
-
 /** "firmenfeier-planen (pos 66.7), betriebsausflug-planen (pos 89.6)" */
 export function describeCompetitors(pages) {
   return pages.map(p => `${p.slug} (pos ${p.position.toFixed(1)})`).join(', ');
