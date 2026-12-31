@@ -10,9 +10,9 @@ import { SEO_THRESHOLDS } from '../lib/seo-thresholds.js';
 import { parseFrontmatter } from '../lib/frontmatter.js';
 import { loadCatalog, formatShipping, overlayFullyOwned } from '../lib/catalog.js';
 import { loadRecipeCatalog, findRecipe, describeRecipe, numbersNotInRecipe } from '../lib/recipe-catalog.js';
-import { loadImprovements, saveImprovements, recordImprovement, slugsInCooldown, overlayKey, parseOverlayKey } from '../lib/improvements.js';
+import { loadImprovements, slugsInCooldown, overlayKey, parseOverlayKey, recordFailure } from '../lib/improvements.js';
 import { urlToSlug } from '../lib/measure.js';
-import { scorePage } from './improve.js';
+import { scorePage, addQueryRow, queryRow } from './improve.js';
 import { loadStyleDoc, icpBlock } from './generate.js';
 import { tonalityErrors, lowercaseErrors, unbackedClaimErrors, unsourcedStatisticSentences } from './validate.js';
 
@@ -178,13 +178,7 @@ export function selectOverlayPage({ rows, config, cooldown = new Set(), catalog 
   for (const row of rows) {
     const page = urlToSlug(row.url, config, {});
     if (!page?.overlay || cooldown.has(page.slug) || (catalog && (!inCatalog(page.slug, catalog) || overlayFullyOwned(catalog, page.slug)))) continue;
-    const key = page.slug;
-    const entry = byKey.get(key) ?? { slug: key, impressions: 0, clicks: 0, bestPosition: Infinity, queries: [] };
-    entry.impressions += row.impressions;
-    entry.clicks += row.clicks;
-    entry.bestPosition = Math.min(entry.bestPosition, row.position);
-    entry.queries.push({ query: row.query, position: row.position, impressions: row.impressions, clicks: row.clicks });
-    byKey.set(key, entry);
+    addQueryRow(byKey, page.slug, row);
   }
   const best = [...byKey.values()]
     .map(page => ({ ...page, ...(scorePage(page) ?? {}) }))
@@ -247,7 +241,7 @@ function rulesFor(key, contract) {
 }
 
 const queryTableOf = target => (target.queries.length
-  ? target.queries.map(q => `| ${q.query} | ${q.position.toFixed(1)} | ${q.impressions} | ${q.clicks} |`).join('\n')
+  ? target.queries.map(queryRow).join('\n')
   : '(no Search Console data yet)');
 
 /** Writes the overlay fields for `target` (Sonnet, through the batch API unless disabled). */
@@ -294,8 +288,7 @@ async function generateOverlay({ target, config, cwd, catalog, recipes = null, c
 
 function buildBody(target, before, after) {
   const { type } = parseOverlayKey(target.slug);
-  const table = target.queries.slice(0, 8)
-    .map(q => `| ${q.query} | ${q.position.toFixed(1)} | ${q.impressions} | ${q.clicks} |`).join('\n');
+  const table = target.queries.slice(0, 8).map(queryRow).join('\n');
   const diff = fieldsOf(type).flatMap(f => [`**${f} vorher:** ${before[f] ?? '(kein Overlay)'}`, `**${f} nachher:** ${after[f]}`, '']);
   const head = type === 'recipe'
     ? `Overlay \`${target.slug}\`: Meta-Angaben, Einleitung und Abschnitt „Gut zu wissen“ für die Rezeptseite. Zutaten und Schritte bleiben, wie sie sind.`
@@ -418,9 +411,7 @@ export async function prepareOverlay({ config, cwd = process.cwd(), rows = [], c
     result.errors.forEach(e => console.log(chalk.red(`    ✗ ${e}`)));
     // The normal cooldown, so a target that cannot be written does not win every week.
     if (!dryRun) {
-      const improvements = recordImprovement(loadImprovements(cwd), { slug: target.slug, queries: target.queries.map(q => q.query) });
-      improvements.entries.at(-1).failed = true;
-      saveImprovements(improvements, cwd);
+      recordFailure(target.slug, cwd, target.queries.map(q => q.query));
     }
     return null;
   }

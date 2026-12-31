@@ -24,7 +24,7 @@ const seed = (open) => {
   writeFileSync(join(dir, 'seo/alerts.json'), JSON.stringify({ version: 1, open, known_indexed: [], traffic_pending: null, failures: 0 }));
 };
 const saved = () => JSON.parse(readFileSync(join(dir, 'seo/alerts.json'), 'utf8')).open;
-const crawledAfterChanges = () => writeFileSync(join(dir, 'seo/index-status.json'), JSON.stringify({ version: 1, updated: TODAY, entries: [{ url: url('a'), coverageState: 'Crawled - currently not indexed', lastCrawlTime: '2026-10-02T00:00:00Z' }] }));
+const writeCrawl = (lastCrawlTime = '2026-10-02T00:00:00Z') => writeFileSync(join(dir, 'seo/index-status.json'), JSON.stringify({ version: 1, updated: TODAY, entries: [{ url: url('a'), coverageState: 'Crawled - currently not indexed', lastCrawlTime }] }));
 const assess = (extra = {}) => { const warnings = []; return assessAlerts({ config: CONFIG, cwd: dir, today: TODAY, fetch: page, gitLog: () => '', inspect: async urls => urls.map(u => ({ url: u, coverageState: 'unknown', lastCrawlTime: null })), warnings, ...extra }).then(done => ({ done, warnings })); };
 
 beforeEach(() => {
@@ -154,13 +154,12 @@ describe('assess', () => {
 
   it('puts changes merged within 56 days into the prompt and leaves older ones out', async () => {
     seed([deindexed('a')]);
-    mkdirSync(join(dir, 'seo'), { recursive: true });
     writeFileSync(join(dir, 'seo/changes.json'), JSON.stringify({ version: 1, entries: [
       { kind: 'new', slug: 'recent-page', urls: [], merged_at: '2026-09-28' },
       { kind: 'rewrite', slug: 'old-page', urls: [], merged_at: '2026-08-09' },
     ] }));
 
-    crawledAfterChanges();
+    writeCrawl();
     await assess();
 
     const prompt = complete.mock.calls[0][0].prompt;
@@ -170,14 +169,13 @@ describe('assess', () => {
 
   it('marks a change that performs worse as a revert candidate', async () => {
     seed([deindexed('a')]);
-    mkdirSync(join(dir, 'seo'), { recursive: true });
     writeFileSync(join(dir, 'seo/changes.json'), JSON.stringify({ version: 1, entries: [
       { kind: 'rewrite', slug: 'bad-page', urls: [], merged_at: '2026-09-28', revert_candidate: true },
       { kind: 'snippet', slug: 'snip-page', urls: [], merged_at: '2026-09-27' },
       { kind: 'new', slug: 'fine-page', urls: [], merged_at: '2026-09-27' },
     ] }));
 
-    crawledAfterChanges();
+    writeCrawl();
     await assess();
 
     const prompt = complete.mock.calls[0][0].prompt;
@@ -188,7 +186,6 @@ describe('assess', () => {
 
   it('warns and says the history is unknown when changes.json is unreadable', async () => {
     seed([deindexed('a')]);
-    mkdirSync(join(dir, 'seo'), { recursive: true });
     writeFileSync(join(dir, 'seo/changes.json'), '{');
 
     const { warnings } = await assess();
@@ -207,12 +204,7 @@ describe('assess', () => {
 
   describe('crawl gate', () => {
     const writeChange = (merged_at, urls = [url('a')]) => {
-      mkdirSync(join(dir, 'seo'), { recursive: true });
       writeFileSync(join(dir, 'seo/changes.json'), JSON.stringify({ version: 1, entries: [{ kind: 'rewrite', slug: 'x', urls, merged_at }] }));
-    };
-    const writeCrawl = (lastCrawlTime) => {
-      mkdirSync(join(dir, 'seo'), { recursive: true });
-      writeFileSync(join(dir, 'seo/index-status.json'), JSON.stringify({ version: 1, updated: TODAY, entries: [{ url: url('a'), coverageState: 'Crawled - currently not indexed', lastCrawlTime }] }));
     };
 
     it('waits while no crawl followed the newest change and reports the alert', async () => {

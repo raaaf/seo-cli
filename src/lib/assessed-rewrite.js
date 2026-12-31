@@ -7,8 +7,8 @@ import { loadIndexStatus, isIndexed } from './index-status.js';
 import { addDays, urlToSlug } from './measure.js';
 import { format } from './date.js';
 import { takePicks } from './queue.js';
+import { trimSlash } from './recrawl.js';
 
-const trimSlash = u => String(u).replace(/\/+$/, '');
 
 function pathOf(url, base) {
   const b = trimSlash(base);

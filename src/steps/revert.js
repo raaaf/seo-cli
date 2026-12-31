@@ -9,6 +9,7 @@ import { contractOptions } from '../lib/catalog.js';
 import { validate } from './validate.js';
 import { whyBlock, predictedOf } from '../lib/queue.js';
 import * as github from '../lib/github.js';
+import { lastSegment } from '../lib/inbound-links.js';
 
 /**
  * Etappe C: a rewrite that measured worse than its control pages after 28 and 56 days
@@ -28,8 +29,6 @@ import * as github from '../lib/github.js';
 
 // A snippet test is measured and taken back like a rewrite.
 const REVERTIBLE = new Set(['rewrite', 'snippet', 'faq']);
-
-const lastSegment = (url) => String(url).split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop();
 
 /** Page names (file basenames without .md) a ledger entry stands for: the page and its counterpart. */
 function pageNames(entry) {

@@ -661,6 +661,8 @@ describe('improve --slug', () => {
   });
 });
 
+const { buildMergeFiles } = await import('../src/lib/landings.js');
+
 describe('buildMergeFiles with a counterpart locale', () => {
   const EN_CONFIG = { ...CONFIG, locales: ['de', 'en'], counterpart_locale: 'en' };
   const page = (loc, name, content) => {
@@ -681,7 +683,6 @@ describe('buildMergeFiles with a counterpart locale', () => {
   });
 
   it('deletes the merged counterpart, redirects it to the survivor counterpart and repoints en related pages', async () => {
-    const { buildMergeFiles } = await import('../src/lib/landings.js');
     const { files } = buildMergeFiles({ survivor: 'planen', mergeFrom: ['ideen'], config: EN_CONFIG, cwd: dir });
     const byPath = Object.fromEntries(files.map(f => [f.path, f]));
 
@@ -692,7 +693,6 @@ describe('buildMergeFiles with a counterpart locale', () => {
   });
 
   it('redirects to the survivor DE slug when the survivor has no counterpart', async () => {
-    const { buildMergeFiles } = await import('../src/lib/landings.js');
     page('de', 'planen', '---\nslug: planen\n---\nS');
     const { files } = buildMergeFiles({ survivor: 'planen', mergeFrom: ['ideen'], config: EN_CONFIG, cwd: dir });
     const redirects = JSON.parse(files.find(f => f.path === 'seo/redirects.json').content);
@@ -701,14 +701,12 @@ describe('buildMergeFiles with a counterpart locale', () => {
   });
 
   it('leaves a merged page without alternate alone', async () => {
-    const { buildMergeFiles } = await import('../src/lib/landings.js');
     const { files } = buildMergeFiles({ survivor: 'planen', mergeFrom: ['lonely'], config: EN_CONFIG, cwd: dir });
 
     expect(files.filter(f => f.delete).map(f => f.path)).toEqual(['content/landing/de/lonely.md']);
   });
 
   it('ignores an alternate that is not a slug', async () => {
-    const { buildMergeFiles } = await import('../src/lib/landings.js');
     page('de', 'ideen', '---\nslug: ideen\nalternate: ../de/planen\n---\nM');
     const { files } = buildMergeFiles({ survivor: 'planen', mergeFrom: ['ideen'], config: EN_CONFIG, cwd: dir });
 
@@ -716,7 +714,6 @@ describe('buildMergeFiles with a counterpart locale', () => {
   });
 
   it('never deletes the survivor counterpart and handles a shared alternate once', async () => {
-    const { buildMergeFiles } = await import('../src/lib/landings.js');
     page('de', 'ideen', '---\nslug: ideen\nalternate: party\n---\nM');
     page('de', 'zwei', '---\nslug: zwei\nalternate: ceremony\n---\nM');
     page('de', 'drei', '---\nslug: drei\nalternate: ceremony\n---\nM');
@@ -729,7 +726,6 @@ describe('buildMergeFiles with a counterpart locale', () => {
   });
 
   it('drops the deleted counterpart from en related_pages when the survivor has none', async () => {
-    const { buildMergeFiles } = await import('../src/lib/landings.js');
     page('de', 'planen', '---\nslug: planen\n---\nS');
     const { files } = buildMergeFiles({ survivor: 'planen', mergeFrom: ['ideen'], config: EN_CONFIG, cwd: dir });
 
@@ -737,7 +733,6 @@ describe('buildMergeFiles with a counterpart locale', () => {
   });
 
   it('deletes a prefixed counterpart without a redirect and reports it', async () => {
-    const { buildMergeFiles } = await import('../src/lib/landings.js');
     const res = buildMergeFiles({ survivor: 'planen', mergeFrom: ['ideen'], config: { ...EN_CONFIG, counterpart_url_prefix: '/en' }, cwd: dir });
     const redirects = JSON.parse(res.files.find(f => f.path === 'seo/redirects.json').content);
 

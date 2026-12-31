@@ -3,7 +3,7 @@ import { join } from 'path';
 import { defaultLocale, localeLandingPath, localeUrlPath, siteInfo } from '../lib/config.js';
 import { format } from '../lib/date.js';
 import { queryPageTotals } from '../lib/gsc.js';
-import { getExistingSlugs, getExistingPages } from '../lib/landings.js';
+import { getExistingPages } from '../lib/landings.js';
 import { urlToSlug, addDays, overlayUrl } from '../lib/measure.js';
 import { safeFetch } from '../lib/safe-fetch.js';
 import { listRecentlyMergedSeoPRs } from '../lib/github.js';
@@ -17,7 +17,7 @@ import { diagnoseAlerts, submitFixes } from './diagnose.js';
 import { siteUrl, knowsSite, getUserSites, getCrawlIssues, getUrlInfo, isCrawled, normalizeUrl } from '../lib/bing.js';
 import { loadAlerts, saveAlerts, trafficWindows, trafficChange, evaluateWatch, evaluateHealth, overdueReadings } from '../lib/watch.js';
 import { loadChanges } from '../lib/changes.js';
-import { RUNS_LOG_FILE } from '../lib/runlog.js';
+import { RUNS_LOG_FILE, readRuns } from '../lib/runlog.js';
 import { measure } from './measure.js';
 import { landingSlugs } from '../lib/signals/rybbit.js';
 import { loadPageHistory, savePageHistory, missingWeeks, weekWindow, weekRows } from '../lib/page-history.js';
@@ -39,11 +39,7 @@ async function landingRows(config, window, slugsByLocale) {
 }
 
 async function checkTraffic(config, cwd, today) {
-  const def = defaultLocale(config);
-  const slugsByLocale = { [def]: getExistingSlugs(config, cwd, def) };
-  if (config.counterpart_locale && config.counterpart_locale !== def) {
-    slugsByLocale[config.counterpart_locale] = getExistingSlugs(config, cwd, config.counterpart_locale);
-  }
+  const slugsByLocale = landingSlugs(config, cwd);
   const windows = trafficWindows(today);
   const current = await landingRows(config, windows.current, slugsByLocale);
   const previous = await landingRows(config, windows.previous, slugsByLocale);
@@ -65,12 +61,8 @@ export async function fetchLive(url, { method }) {
 }
 
 const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#039;': "'", '&#39;': "'", '&nbsp;': ' ' };
-const pageTitle = (html) => {
-  const raw = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '';
-  return raw.replace(/&(?:amp|lt|gt|quot|nbsp|#0?39);/g, m => ENTITIES[m]).replace(/\s+/g, ' ').trim();
-};
-
 const decode = (text) => text.replace(/&(?:amp|lt|gt|quot|nbsp|#0?39);/g, m => ENTITIES[m]).replace(/\s+/g, ' ').trim();
+const pageTitle = (html) => decode(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '');
 const metaDescription = (html) => {
   const m = html.match(/<meta\s+name=["']description["']\s+content=(?:"([^"]*)"|'([^']*)')/i);
   return decode(m?.[1] ?? m?.[2] ?? '');
@@ -440,16 +432,8 @@ async function fillPageHistory({ config, cwd, today, warnings }) {
 
 // Date of the newest `mode: run` line of the run log, null without a file or such a line. Unreadable lines are skipped.
 function lastRunDate(cwd) {
-  const path = join(cwd, RUNS_LOG_FILE);
-  if (!existsSync(path)) return null;
-  const dates = [];
-  for (const line of readFileSync(path, 'utf8').split('\n').filter(Boolean)) {
-    try {
-      const run = JSON.parse(line);
-      if (run.mode === 'run' && run.date) dates.push(run.date);
-    } catch { /* a damaged line is not a run */ }
-  }
-  return dates.sort().at(-1) ?? null;
+  const runs = readRuns(join(cwd, RUNS_LOG_FILE), []);
+  return runs.filter(r => r?.mode === 'run' && r.date).map(r => r.date).sort().at(-1) ?? null;
 }
 
 /**

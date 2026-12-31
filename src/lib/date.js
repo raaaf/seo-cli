@@ -1,20 +1,17 @@
-export function subDays(date, days) {
-  const d = new Date(date);
-  d.setDate(d.getDate() - days);
-  return d;
-}
-
 export function format(date) {
   return date.toISOString().slice(0, 10);
 }
 
+/** ISO week (`YYYY-Www`) of a YYYY-MM-DD day, in UTC. */
+export function isoWeekOf(day) {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + 3);
+  const week = 1 + Math.floor((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+/** ISO week of the local calendar day of `date`. */
 export function isoWeek(date = new Date()) {
   const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
-  const week1 = new Date(d.getFullYear(), 0, 4);
-  const weekNum = String(
-    1 + Math.round(((d - week1) / 86400000 - 3 + ((week1.getDay() + 6) % 7)) / 7)
-  ).padStart(2, '0');
-  return `${d.getFullYear()}-W${weekNum}`;
+  return isoWeekOf(format(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))));
 }

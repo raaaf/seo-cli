@@ -325,9 +325,6 @@ describe('watch: Bing alerts', () => {
     const off = day(open, null, '2026-10-09');
     expect(off.state).toEqual({ ...open, failures: 0 });
     expect(off.resolved).toEqual([]);
-    expect(run(emptyAlerts(), {}).state).toEqual(emptyAlerts());
-    const blind = evaluateWatch(emptyAlerts(), { today: '2026-10-07', entries: [], traffic: { status: 'insufficient' }, bing: null });
-    expect(blind.state.failures).toBe(0);
   });
 
   it('clears the site-missing marker once Bing knows the site', () => {

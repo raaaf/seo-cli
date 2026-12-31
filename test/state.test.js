@@ -84,30 +84,17 @@ describe('state: commitState', () => {
     expect(git.updateRef).toHaveBeenCalledWith(expect.objectContaining({ ref: 'heads/main', force: false }));
   });
 
-  it('commits a state file that does not exist on main yet', async () => {
-    write('seo/budget.json', '{}\n');
-    remoteTree({});
-    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/budget.json']);
-  });
-
-  it('treats the change ledger as state', async () => {
-    write('seo/changes.json', '{"entries":[]}\n');
-    remoteTree({});
-    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/changes.json']);
-  });
-
-  it('treats the SERP signal cache as state', async () => {
+  it.each([
+    ['a state file that does not exist on main yet', 'seo/budget.json'],
+    ['the change ledger', 'seo/changes.json'],
+    ['the SERP signal cache', 'seo/signals/serp.json'],
+    ['the Bing signal cache', 'seo/signals/bing.json'],
+    ['the page history', 'seo/page-history.jsonl'],
+  ])('commits %s as state', async (_name, file) => {
     mkdirSync(join(dir, 'seo', 'signals'), { recursive: true });
-    writeFileSync(join(dir, 'seo/signals/serp.json'), '{"version":1,"entries":{}}\n');
+    writeFileSync(join(dir, file), '{}\n');
     remoteTree({});
-    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/signals/serp.json']);
-  });
-
-  it('treats the Bing signal cache as state', async () => {
-    mkdirSync(join(dir, 'seo', 'signals'), { recursive: true });
-    writeFileSync(join(dir, 'seo/signals/bing.json'), '{"version":1,"entries":{}}\n');
-    remoteTree({});
-    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/signals/bing.json']);
+    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual([file]);
   });
 
   it('treats the index history as state', async () => {
@@ -115,12 +102,6 @@ describe('state: commitState', () => {
     remoteTree({});
     expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/index-history.jsonl']);
     expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'watch', files: ['seo/alerts.json'] })).toEqual([]);
-  });
-
-  it('treats the page history as state', async () => {
-    write('seo/page-history.jsonl', '{"week":"2026-11-22"}\n');
-    remoteTree({});
-    expect(await commitState({ cwd: dir, repo: 'o/r', reason: 'run' })).toEqual(['seo/page-history.jsonl']);
   });
 
   it('limits the candidates to `files` when given, and treats the run log and alerts as state', async () => {

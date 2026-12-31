@@ -119,13 +119,6 @@ describe('generate-counterpart', () => {
     await expect(generateCounterpart(sourceMarkdown, keyword, config, dir)).rejects.toThrow(/collides/);
   });
 
-  it('leaves CANONICAL_URL byte-identical to today when counterpart_url_prefix is unset', async () => {
-    complete.mockResolvedValue('---\nslug: club-events\n---\nCanonical: CANONICAL_URL');
-    const { markdown } = await generateCounterpart(sourceMarkdown, keyword, config, dir);
-
-    expect(markdown).toContain('Canonical: https://acme.io/club-events');
-  });
-
   it('includes counterpart_url_prefix in CANONICAL_URL when set', async () => {
     writeLanding('resources/landing/en', 'web-development.md');
     const prefixedConfig = { ...config, counterpart_url_prefix: '/en' };

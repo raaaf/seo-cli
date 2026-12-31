@@ -15,14 +15,9 @@ describe('classifyQuery', () => {
   });
 
   it('recognises a tracker-probe location suffix', () => {
+    // The string also opens with "wie lange", which would otherwise match
+    // CONVERSATIONAL_OPENERS: the probe signature must take priority.
     expect(classifyQuery('wie lange dauert die erstellung eines onlineshops?. my location is austria.')).toBe('tracker_probe');
-  });
-
-  it('lets the tracker-probe signature win over the conversational-opener rule', () => {
-    // The string above also opens with "wie lange", which would otherwise match
-    // CONVERSATIONAL_OPENERS — the probe signature must take priority.
-    const q = 'wie lange dauert die erstellung eines onlineshops?. my location is austria.';
-    expect(classifyQuery(q)).not.toBe('conversational');
   });
 
   it('recognises an evaluate-brand-on-facet tracker probe', () => {
@@ -35,7 +30,6 @@ describe('classifyQuery', () => {
 
   it('recognises a long query as conversational even without an opener', () => {
     const q = 'unser website-relaunch startet in drei monaten und bisher hat niemand an seo gedacht';
-    expect(q.split(/\s+/).length).toBeGreaterThanOrEqual(9);
     expect(classifyQuery(q)).toBe('conversational');
   });
 

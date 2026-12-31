@@ -12,7 +12,6 @@ const STATUS_LABEL = {
   [KEYWORD_STATUS.SKIP]: 'skip',
   [KEYWORD_STATUS.REJECTED]: 'rejected',
 };
-const STATUS_ORDER = [KEYWORD_STATUS.PROPOSED, KEYWORD_STATUS.PR_OPENED, KEYWORD_STATUS.DONE, KEYWORD_STATUS.VALIDATION_FAILED, KEYWORD_STATUS.SKIP, KEYWORD_STATUS.REJECTED];
 
 function pad(str, width) {
   const s = String(str);
@@ -20,7 +19,7 @@ function pad(str, width) {
 }
 
 function funnelLine(counts) {
-  return STATUS_ORDER
+  return Object.keys(STATUS_LABEL)
     .filter(s => counts[s])
     .map(s => `${counts[s]} ${STATUS_LABEL[s]}`)
     .join(chalk.dim(' · '));

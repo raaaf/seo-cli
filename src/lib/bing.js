@@ -52,12 +52,6 @@ export const knowsSite = (sites, site) => sites.some(s => sameSite(s.Url, site))
 
 const guard = { failures: 0, last: null };
 
-/** Clears the failure guard (tests). */
-export function resetBingGuard() {
-  guard.failures = 0;
-  guard.last = null;
-}
-
 async function failureKind(res) {
   if (res.status === 401 || res.status === 403) return 'key_rejected';
   if (res.status === 429) return 'rate_limited';

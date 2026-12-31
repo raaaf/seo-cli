@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { loadConfig } from '../lib/config.js';
+import { loadConfig, requireKeys } from '../lib/config.js';
 import { commitState } from '../lib/state.js';
 import { checkIndexStatus } from '../steps/index-check.js';
 import { loadIndexStatus } from '../lib/index-status.js';
@@ -15,14 +15,7 @@ export async function indexStatusCommand(opts = {}) {
   const cwd = process.cwd();
   const config = loadConfig(cwd);
 
-  if (!config.gsc_property) {
-    console.error(chalk.red('index-status: gsc_property missing in seo.config.yaml'));
-    process.exit(1);
-  }
-  if (!config.base_url) {
-    console.error(chalk.red('index-status: base_url missing in seo.config.yaml'));
-    process.exit(1);
-  }
+  requireKeys(config, 'index-status', ['gsc_property', 'base_url']);
 
   const { current, diff } = await checkIndexStatus(config, cwd);
 

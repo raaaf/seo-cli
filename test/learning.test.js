@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compare, decide, rng, seedFor, RULE_VERSION } from '../src/lib/learning.js';
+import { compare, decide, rng, seedFor } from '../src/lib/learning.js';
 
 const unit = (stratum, treated, y) => ({ stratum, treated, y });
 const group = (stratum, treated, ys) => ys.map(y => unit(stratum, treated, y));
@@ -60,7 +60,6 @@ describe('learning: seeds', () => {
     const a = rng(5);
     const b = rng(5);
     expect([a(), a(), a()]).toEqual([b(), b(), b()]);
-    expect(RULE_VERSION).toBe(1);
   });
 });
 

@@ -6,10 +6,7 @@
 // edit. Which eligible pages are on topic is judged by a model (steps/link-judge.js).
 import { parseFrontmatter } from './frontmatter.js';
 
-const lastSegment = (href) => {
-  const path = String(href).split(/[#?]/)[0].replace(/\/+$/, '');
-  return path.split('/').pop();
-};
+export const lastSegment = (url) => String(url).split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop();
 
 const relatedList = (markdown) => {
   const list = parseFrontmatter(markdown).parsed.related_pages;

@@ -8,7 +8,7 @@ const JSON_RETRY = 'Your last answer was not valid JSON. Answer with the JSON ob
 const MAX_REASON_WORDS = 8;
 
 // The two parse failures thrown by claude.js when json is requested.
-const isNoJsonError = (e) => /^Claude returned (no|malformed) JSON/.test(e?.message ?? '');
+export const isNoJsonError = (e) => /^Claude returned (no|malformed) JSON/.test(e?.message ?? '');
 
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 

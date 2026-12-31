@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import * as yaml from 'js-yaml';
+import chalk from 'chalk';
 import { normalizeContentOwners } from './content-owners.js';
 
 export const CONFIG_FILE = 'seo.config.yaml';
@@ -193,4 +194,14 @@ export function localeLandingPath(config, locale) {
 export function localeUrlPath(config, slug, locale) {
   const def = defaultLocale(config);
   return `/${locale === def ? '' : `${locale}/`}${slug}`;
+}
+
+/** Ends the process when `command` lacks one of the config keys it cannot run without. */
+export function requireKeys(config, command, keys) {
+  for (const key of keys) {
+    if (!config[key]) {
+      console.error(chalk.red(`${command}: ${key} missing in seo.config.yaml`));
+      process.exit(1);
+    }
+  }
 }

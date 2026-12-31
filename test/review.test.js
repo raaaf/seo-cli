@@ -85,6 +85,8 @@ describe('reviewPage', () => {
     expect(complete).toHaveBeenCalledTimes(1);
     expect(result.unchecked).toBe(true);
     expect(result.error).toBe('overloaded');
+    expect(result.markdown).toBe(PAGE);
+    expect(result.findings).toEqual([]);
   });
 
   it('reports but does not apply a finding whose quote is not in the page', async () => {
@@ -165,15 +167,6 @@ describe('reviewPage', () => {
     const prompt = complete.mock.calls[0][0].prompt;
     expect(prompt).toContain('tldr-iii');
     expect(prompt).not.toContain('tldr-aaa');
-  });
-
-  it('returns the page unchanged when the reviewer call fails', async () => {
-    complete.mockRejectedValue(new Error('overloaded'));
-
-    const { markdown, findings } = await reviewPage(PAGE, keyword, config, cwd);
-
-    expect(markdown).toBe(PAGE);
-    expect(findings).toEqual([]);
   });
 
   it('includes the project style doc when config.style_doc points at a file', async () => {

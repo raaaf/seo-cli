@@ -10,6 +10,7 @@ import { getExistingPages } from '../lib/landings.js';
 import { defaultLocale, isStrict } from '../lib/config.js';
 import { loadFacts, factsBlock } from '../lib/facts.js';
 import { loadStyleDoc } from './generate.js';
+import { isNoJsonError } from './link-judge.js';
 
 const REVIEW_PROMPT = readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8');
 
@@ -19,11 +20,6 @@ const CLUSTER_PAGES = 8;
 const PRODUCT_FACTS_FILE = 'seo/product-facts.md';
 const SEVERITIES = new Set(['high', 'medium', 'low']);
 const NO_JSON_RETRY = 'Your previous answer contained no JSON. Return only the JSON object in the documented shape, with no prose before or after it. Use an empty findings array when nothing is wrong.';
-
-// The two parse failures thrown by claude.js when json is requested.
-function isNoJsonError(e) {
-  return /^Claude returned (no|malformed) JSON/.test(e?.message ?? '');
-}
 
 /**
  * Fact-check a generated page against the live web and against the already

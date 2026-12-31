@@ -143,3 +143,51 @@ describe('bingRequest', () => {
     expect(String(err)).not.toContain(KEY);
   });
 });
+
+describe('bingRequest failure guard', () => {
+  it('stops calling Bing after two failures in a row', async () => {
+    const { bing, safeFetch } = await freshModule();
+    safeFetch.mockResolvedValue(res(500));
+    await failure(bing.bingRequest('A'));
+    await failure(bing.bingRequest('B'));
+    const err = await failure(bing.bingRequest('C'));
+    expect(safeFetch).toHaveBeenCalledTimes(2);
+    expect(err).toBeInstanceOf(bing.BingError);
+    expect(err.kind).toBe('unavailable');
+  });
+
+  it('a success resets the count', async () => {
+    const { bing, safeFetch } = await freshModule();
+    safeFetch.mockResolvedValueOnce(res(500)).mockResolvedValueOnce(res(200, { d: 1 })).mockResolvedValue(res(500));
+    await failure(bing.bingRequest('A'));
+    expect(await bing.bingRequest('B')).toBe(1);
+    await failure(bing.bingRequest('C'));
+    await bing.bingRequest('D').catch(() => {});
+    expect(safeFetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('a rejected key stops the very next call', async () => {
+    const { bing, safeFetch } = await freshModule();
+    safeFetch.mockResolvedValue(res(401));
+    await failure(bing.bingRequest('A'));
+    const err = await failure(bing.bingRequest('B'));
+    expect(safeFetch).toHaveBeenCalledTimes(1);
+    expect(err.kind).toBe('key_rejected');
+  });
+});
+
+describe('isCrawled', () => {
+  it('needs a real LastCrawledDate, HttpStatus 0 alone is no error', async () => {
+    const { bing } = await freshModule();
+    expect(bing.isCrawled({ LastCrawledDate: '/Date(1776384000000)/', HttpStatus: 0 })).toBe(true);
+    expect(bing.isCrawled({ LastCrawledDate: '/Date(-62135596800000)/', HttpStatus: 0 })).toBe(false);
+    expect(bing.isCrawled(null)).toBe(false);
+  });
+
+  it('reads ErrorCode 5 (ThrottleHost) as rate_limited, not as a plain error', async () => {
+    const { bing, safeFetch } = await freshModule();
+    safeFetch.mockResolvedValueOnce(res(400, { ErrorCode: 5, Message: 'ERROR!!! ThrottleHost' }));
+    const err = await failure(bing.bingRequest('GetUrlInfo'));
+    expect(err.kind).toBe('rate_limited');
+  });
+});

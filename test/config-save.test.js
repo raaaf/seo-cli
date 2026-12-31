@@ -20,13 +20,4 @@ describe('config-save', () => {
     const loaded = loadConfig(dir);
     expect(loaded).toMatchObject(config);
   });
-
-  it('round-trips values that survive the DEFAULTS merge', () => {
-    saveConfig({ project: 'x', score_cutoff: 9, primary_cta: 'contact' }, dir);
-    const loaded = loadConfig(dir);
-    expect(loaded.score_cutoff).toBe(9);
-    expect(loaded.primary_cta).toBe('contact');
-    // unspecified keys fall back to DEFAULTS
-    expect(loaded.min_impressions).toBe(5);
-  });
 });

@@ -33,6 +33,11 @@ Webdesign Berlin ist wichtig. Zahlen: 1 2 3 4 5.`;
     expect(errors.some(e => e.includes('Body too short'))).toBe(true);
   });
 
+  it('requires three FAQ entries', () => {
+    const { errors } = validate(makeValid().replace(/ {2}- q: (Welche Technologien|Gibt es laufende)[^\n]*\n[^\n]*\n/g, ''), KW);
+    expect(errors).toEqual(['Too few FAQ entries (2, min 3)']);
+  });
+
   it('passes a fully valid document', () => {
     const { ok } = validate(makeValid(), KW);
     expect(ok).toBe(true);
