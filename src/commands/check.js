@@ -93,23 +93,22 @@ export async function checkCommand(files, opts = {}) {
         console.log = orig;
       }
     }
-    const log = (...a) => console.log(...a);
     const abs = join(cwd, file);
     const overlay = config?.overlays ? overlayKeyOfFile(config, file) : null;
     if (overlay) {
-      log(chalk.bold(`\nChecking ${file} (overlay ${overlay})`));
+      console.log(chalk.bold(`\nChecking ${file} (overlay ${overlay})`));
       const { fields, error } = parseOverlay(markdown);
       const res = error
         ? { errors: [error], warnings: [] }
         : validateOverlay(fields, { key: overlay, contract: config.page_contract, catalog, recipes });
-      res.errors.forEach(e => log(chalk.red(`    ✗ ${e}`)));
-      res.warnings.forEach(w => log(chalk.yellow(`    ⚠ ${w}`)));
+      res.errors.forEach(e => console.log(chalk.red(`    ✗ ${e}`)));
+      res.warnings.forEach(w => console.log(chalk.yellow(`    ⚠ ${w}`)));
       return res;
     }
     const slug = slugFromPath(file);
     const { parsed } = parseFrontmatter(markdown);
     const keyword = keywordFor(slug, keywordsData, parsed);
-    log(chalk.bold(`\nChecking ${file} (keyword: "${keyword.keyword}")`));
+    console.log(chalk.bold(`\nChecking ${file} (keyword: "${keyword.keyword}")`));
     const { errors, warnings } = validate(markdown, keyword, { ...strictValidateOpts({}, dirname(abs), [slug], strict), ...validateOpts });
     return { errors, warnings };
   };

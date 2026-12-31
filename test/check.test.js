@@ -10,7 +10,6 @@ import { makeCatalog } from './helpers/catalog.js';
 const loadCatalog = vi.fn();
 vi.mock('../src/lib/catalog.js', async (orig) => ({ ...(await orig()), loadCatalog: (...a) => loadCatalog(...a) }));
 
-const validDoc = () => makeValidPage();
 
 let dir, cwd, logs, exitSpy;
 beforeEach(() => {
@@ -41,7 +40,7 @@ describe('check-cmd', () => {
   });
 
   it('passes a clean page and emits SEO_CHECK_JSON ok:true', async () => {
-    writeFileSync(join(dir, 'webdesign-berlin.md'), validDoc(), 'utf8');
+    writeFileSync(join(dir, 'webdesign-berlin.md'), makeValidPage(), 'utf8');
     await checkCommand(['webdesign-berlin.md']);
     const report = checkJson();
     expect(report.ok).toBe(true);
@@ -72,7 +71,7 @@ describe('check-cmd: shop projects', () => {
 
   it('validates a landing page against the page contract', async () => {
     config('page_contract:\n  require: [products]\n');
-    writeFileSync(join(dir, 'webdesign-berlin.md'), validDoc(), 'utf8');
+    writeFileSync(join(dir, 'webdesign-berlin.md'), makeValidPage(), 'utf8');
     await expect(checkCommand(['webdesign-berlin.md'])).rejects.toThrow('exit:1');
     expect(checkJson().pages[0].errors).toContain('Missing frontmatter field: products');
   });
@@ -143,7 +142,7 @@ describe('check-cmd: --baseline', () => {
   });
 
   it('still blocks on an error the PR introduced', async () => {
-    writeFileSync(join(dir, 'webdesign-berlin.md'), validDoc(), 'utf8');
+    writeFileSync(join(dir, 'webdesign-berlin.md'), makeValidPage(), 'utf8');
     commitAll();
     writeFileSync(join(dir, 'webdesign-berlin.md'), broken(), 'utf8');
     await expect(checkCommand(['webdesign-berlin.md'], { baseline: 'main' })).rejects.toThrow('exit:1');

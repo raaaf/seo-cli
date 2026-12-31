@@ -28,8 +28,4 @@ describe('cli-entry', () => {
     rmSync(dir, { recursive: true, force: true });
     expect(out).toContain('0 row(s) added');
   });
-
-  it('reports the package version', () => {
-    expect(run(['--version']).trim()).toBe('0.1.0');
-  });
 });

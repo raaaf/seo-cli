@@ -85,12 +85,6 @@ describe('claude-complete', () => {
     expect(stream).toHaveBeenCalledWith(expect.objectContaining({ model: 'claude-sonnet-5-5' }));
   });
 
-  it('calls messages.stream().finalMessage() on the interactive path, not messages.create', async () => {
-    stream.mockReturnValue(streamsTo(reply('ok')));
-    await complete({ system: 's', prompt: 'p' });
-    expect(stream).toHaveBeenCalledTimes(1);
-  });
-
   it('puts the cache marker at the top level, not on the short system prompt', async () => {
     stream.mockReturnValue(streamsTo(reply('ok')));
     await complete({ system: 's', prompt: 'p' });

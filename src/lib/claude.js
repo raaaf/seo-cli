@@ -183,7 +183,7 @@ function noteFallback(model, kind, reason) {
 }
 
 // Shared by both backends. The error messages are matched by regex in
-// steps/review.js (isNoJsonError), keep them stable.
+// steps/link-judge.js (isNoJsonError), keep them stable.
 function extractJson(text) {
   const match = text.match(/```json\s*([\s\S]+?)\s*```/) || text.match(/(\{[\s\S]+\})/);
   if (!match) throw new Error(`Claude returned no JSON:\n${text.slice(0, 300)}`);

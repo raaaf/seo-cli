@@ -1,6 +1,6 @@
 import { safeFetch } from './safe-fetch.js';
+import { fetchCatalogJson } from './catalog.js';
 
-const TIMEOUT_MS = 10_000;
 
 // One load per process, like the shop catalog.
 let cached = null;
@@ -43,20 +43,7 @@ export async function loadRecipeCatalog(config, { fetchImpl = safeFetch } = {}) 
   const url = config.recipe_catalog_url;
   if (!url) return null;
   if (cached?.url === url) return cached.catalog;
-  let res;
-  try {
-    res = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  } catch (e) {
-    throw new Error(`Recipe catalog unreachable (${url}): ${e.message}`, { cause: e });
-  }
-  if (!res.ok) throw new Error(`Recipe catalog unreachable (${url}): HTTP ${res.status}`);
-  let json;
-  try {
-    json = await res.json();
-  } catch (e) {
-    throw new Error(`Recipe catalog invalid: not JSON (${e.message})`, { cause: e });
-  }
-  const catalog = assertRecipeCatalogShape(json);
+  const catalog = assertRecipeCatalogShape(await fetchCatalogJson(url, 'Recipe catalog', fetchImpl));
   cached = { url, catalog };
   return catalog;
 }

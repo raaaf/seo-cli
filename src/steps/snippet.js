@@ -10,7 +10,7 @@ import { SEO_THRESHOLDS } from '../lib/seo-thresholds.js';
 import { defaultLocale, localeLandingPath } from '../lib/config.js';
 import { parseFrontmatter, splitFrontmatter } from '../lib/frontmatter.js';
 import { validate, tonalityErrors, findTransliteratedUmlauts } from './validate.js';
-import { keywordFor } from './improve.js';
+import { keywordFor, queryRow } from './improve.js';
 
 const SNIPPET_PROMPT = readFileSync(new URL('../prompts/snippet.md', import.meta.url), 'utf8');
 const GSC_GUARDRAIL = readFileSync(new URL('../prompts/_gsc-guardrail.md', import.meta.url), 'utf8');
@@ -93,7 +93,7 @@ export async function snippetPage(page, config, cwd = process.cwd(), validateOpt
       gsc_guardrail: GSC_GUARDRAIL,
       current_title: before.title ?? '(none)',
       current_description: before.description ?? '(none)',
-      query_table: page.queries.map(q => `| ${q.query} | ${q.position.toFixed(1)} | ${q.impressions} | ${q.clicks} |`).join('\n'),
+      query_table: page.queries.map(queryRow).join('\n'),
       body: splitFrontmatter(current).body,
       title_min: t.metaTitle.idealMin,
       title_max: t.metaTitle.idealMax,

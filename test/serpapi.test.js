@@ -147,3 +147,43 @@ describe('serpapi-quota: quota', () => {
     await expect(serpapi.getSerp('kw')).resolves.toBeTruthy();
   });
 });
+
+describe('serpapi-getserp', () => {
+  it('throws when SERPAPI_KEY is not set', async () => {
+    delete process.env.SERPAPI_KEY;
+    const { serpapi } = await freshModule();
+    await expect(serpapi.getSerp('kw')).rejects.toThrow('SERPAPI_KEY not set');
+  });
+
+  it('parses titles, snippets, related searches and people-also-ask', async () => {
+    const { serpapi, safeFetch } = await freshModule();
+    safeFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        organic_results: [
+          { title: 'T1', snippet: 'S1' },
+          { title: 'T2' }, // missing snippet -> filtered out of snippets
+          { title: 'T3', snippet: 'S3' },
+        ],
+        related_searches: [{ query: 'r1' }, { query: 'r2' }],
+        related_questions: [{ question: 'q1' }, { question: 'q2' }],
+      }),
+    });
+    const out = await serpapi.getSerp('hochzeit planen', { locale: 'de' });
+    expect(out.top_titles).toEqual(['T1', 'T2', 'T3']);
+    expect(out.top_snippets).toEqual(['S1', 'S3']);
+    expect(out.related_searches).toEqual(['r1', 'r2']);
+    expect(out.people_also_ask).toEqual(['q1', 'q2']);
+  });
+
+  it('passes the locale through to the request URL', async () => {
+    const { serpapi, safeFetch } = await freshModule();
+    safeFetch.mockResolvedValue({ ok: true, json: async () => ({ organic_results: [] }) });
+    await serpapi.getSerp('kw', { locale: 'en', gl: 'us' });
+    // calls[0] is the one-off account.json read
+    const url = safeFetch.mock.calls.find(([u]) => String(u).includes('search.json'))[0];
+    expect(url).toContain('hl=en');
+    expect(url).toContain('gl=us');
+    expect(url).toContain('q=kw');
+  });
+});

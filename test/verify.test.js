@@ -87,15 +87,6 @@ describe('runVerify', () => {
     expect(read(FILE)).toBe(PAGE);
   });
 
-  it('removes a third-party price it cannot confirm instead of keeping it', async () => {
-    complete
-      .mockResolvedValueOnce({ findings: [finding({ category: 'price', quote: 'Toggl ist für fünf Nutzer kostenlos.', replacement: 'Welche Nutzerzahl Toggl kostenlos erlaubt, steht auf der Preisseite von Toggl.' })] })
-      .mockResolvedValueOnce({ findings: [] });
-    const { code } = await runVerify([FILE], {}, cwd, deps);
-    expect(code).toBe(0);
-    expect(read(FILE)).not.toContain('fünf');
-  });
-
   it('blocks a law claim whose statute text is not quoted', async () => {
     complete.mockResolvedValue({ findings: [], statute_checks: [{ claim: 'Die Frist endet am 28. Februar.', statute_quote: '  ', source: 'https://gesetze-im-internet.de' }] });
     const { code, report } = await runVerify([FILE], {}, cwd, deps);

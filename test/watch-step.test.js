@@ -109,8 +109,7 @@ describe('watch-step', () => {
       { url: url('page'), impressions: 1000, clicks: 0, position: 5 },
       { url: url('shop/nachteule'), impressions: endDate === trafficWindows(todayRef).current.endDate ? 0 : 5000, clicks: 0, position: 5 },
     ]);
-    todayRef = '2026-10-07';
-    const report = await watch({ config: { ...CONFIG, overlays: { products: 'content/seo/products' } }, cwd: dir, today: '2026-10-07', diagnose: async () => ({ updated: [] }), submit: async () => {} });
+    const report = await go('2026-10-07', { config: { ...CONFIG, overlays: { products: 'content/seo/products' } } });
     expect(report.traffic).toMatchObject({ status: 'ok', drop: 0 });
   });
 
@@ -478,7 +477,7 @@ describe('watch-step: deploy checks', () => {
 
   it('counts an overlay as live when its description or intro shows, even with the shop\'s own title', async () => {
     seedFullOverlay();
-    const html = '<title>eigener titel</title><meta name="description" content="Alt"><p>Ein neues Intro f&uuml;r die Nachteule.</p>'.replace('f&uuml;r', 'für');
+    const html = '<title>eigener titel</title><meta name="description" content="Alt"><p>Ein neues Intro für die Nachteule.</p>';
     const extra = { listPRs: prs(OVERLAY_PR), loadShopCatalog: catalogWith(['meta_title']), fetchPage: pages({ 'https://a.de/shop/nachteule': { status: 200, html } }) };
     await shopCheck(8, extra);
     expect((await shopCheck(9, extra)).alerts.opened).toEqual([]);

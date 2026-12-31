@@ -8,7 +8,7 @@ import { fillTemplate } from '../lib/template.js';
 import { formatCatalog, pageRulesSection } from '../lib/catalog.js';
 import { isValidSlug } from '../lib/keywords.js';
 import { MODELS, GENERATE_MAX_TOKENS } from '../lib/models.js';
-import { isStrict } from '../lib/config.js';
+import { isStrict, localeUrlPath } from '../lib/config.js';
 import { readBingQueries, bingQuestionsFor } from '../lib/signals/bing.js';
 import { loadFacts, factsBlock } from '../lib/facts.js';
 import { STRICT_THRESHOLDS } from '../lib/seo-thresholds.js';
@@ -89,8 +89,7 @@ export async function generatePage(keyword, config, cwd = process.cwd(), validat
   markdown = stripCodeFence(markdown);
 
   const baseUrl = (config.base_url || '').replace(/\/$/, '');
-  const localePath = config.locale === (config.locales?.[0] ?? config.locale) ? '' : `/${config.locale}`;
-  const canonicalUrl = `${baseUrl}${localePath}/${keyword.target_slug}`;
+  const canonicalUrl = `${baseUrl}${localeUrlPath(config, keyword.target_slug, config.locale)}`;
   markdown = markdown
     .replace(/CANONICAL_URL/g, canonicalUrl)
     .replace(/BASE_URL/g, baseUrl)

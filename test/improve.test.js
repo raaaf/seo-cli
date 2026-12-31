@@ -38,12 +38,12 @@ function seedPages(...slugs) {
 
 describe('scorePage', () => {
   it('ignores pages below the impression floor', () => {
-    expect(scorePage({ impressions: 19, clicks: 0, bestPosition: 3 })).toBeNull();
+    expect(scorePage({ impressions: 19, clicks: 0, bestPosition: 3, queries: [{ position: 3, impressions: 19 }] })).toBeNull();
   });
 
   it('weights a clickless top-five page highest', () => {
-    const snippet = scorePage({ impressions: 100, clicks: 0, bestPosition: 2 });
-    const nearPage1 = scorePage({ impressions: 100, clicks: 4, bestPosition: 11 });
+    const snippet = scorePage({ impressions: 100, clicks: 0, bestPosition: 2, queries: [{ position: 2, impressions: 100 }] });
+    const nearPage1 = scorePage({ impressions: 100, clicks: 4, bestPosition: 11, queries: [{ position: 11, impressions: 100 }] });
     expect(snippet.kind).toBe('snippet');
     expect(snippet.score).toBeGreaterThan(nearPage1.score);
   });
@@ -51,7 +51,7 @@ describe('scorePage', () => {
   it('treats a top-five page with clicks as an ordinary near-page-one case, when its CTR clears the curve', () => {
     // 10 clicks on 100 impressions at position 3 is well above the expected
     // CTR for that position, so this is not a snippet problem.
-    expect(scorePage({ impressions: 100, clicks: 10, bestPosition: 3 }).kind).toBe('near_page1');
+    expect(scorePage({ impressions: 100, clicks: 10, bestPosition: 3, queries: [{ position: 3, impressions: 100 }] }).kind).toBe('near_page1');
   });
 
   it('scores pages beyond position 20 lowest, on their reachable impressions only', () => {
@@ -154,12 +154,6 @@ describe('scorePage', () => {
     });
 
     expect(page).toBeNull();
-  });
-
-  it('falls back to the total impressions when per-query data is unavailable and best position is within reach', () => {
-    const page = scorePage({ impressions: 100, clicks: 0, bestPosition: 5 });
-
-    expect(page.score).toBe(300); // same as before: reach degrades to the full total here
   });
 
   it('classifies a page with clicks but a CTR far under the curve as snippet, and one at or above the curve as not', () => {
@@ -336,7 +330,6 @@ describe('selectPage with Rybbit engagement', () => {
     ['one side conversion', { micro: 1 }],
     ['an unmeasured main goal', { macro: null }],
     ['an unmeasured side goal', { micro: null }],
-    ['both goals unmeasured', { macro: null, micro: null }],
   ])('gives no bonus with %s', (_name, over) => {
     expect(pick(stats(over)).slug).toBe('preise');
   });

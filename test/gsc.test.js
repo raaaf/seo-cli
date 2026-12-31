@@ -40,6 +40,20 @@ describe('buildRequestBody', () => {
   });
 });
 
+// googleapis answering through `queryFn`, with a fake service account.
+function mockGoogleApis(queryFn) {
+  vi.doMock('googleapis', () => ({
+    google: {
+      auth: { JWT: class { constructor() {} } },
+      searchconsole: () => ({ searchanalytics: { query: queryFn } }),
+    },
+  }));
+
+  const credentials = join(tmpdir(), `gsc-cred-${Date.now()}.json`);
+  writeFileSync(credentials, JSON.stringify({ type: 'service_account', client_email: 'a@b.c', private_key: 'k' }));
+  process.env.GOOGLE_APPLICATION_CREDENTIALS = credentials;
+}
+
 describe('queryPagePerformance row limit', () => {
   // Regression: the query asked for 500 page/query rows while one project's real
   // result set was 764. The response came back silently truncated and every
@@ -53,16 +67,7 @@ describe('queryPagePerformance row limit', () => {
     queryFn.mockReset();
     queryFn.mockResolvedValue({ data: { rows: [] } });
 
-    vi.doMock('googleapis', () => ({
-      google: {
-        auth: { JWT: class { constructor() {} } },
-        searchconsole: () => ({ searchanalytics: { query: queryFn } }),
-      },
-    }));
-
-    const credentials = join(tmpdir(), `gsc-cred-${Date.now()}.json`);
-    writeFileSync(credentials, JSON.stringify({ type: 'service_account', client_email: 'a@b.c', private_key: 'k' }));
-    process.env.GOOGLE_APPLICATION_CREDENTIALS = credentials;
+    mockGoogleApis(queryFn);
   });
 
   it('asks for the whole result set, not a truncating sample', async () => {
@@ -125,15 +130,7 @@ describe('queryPageTotals', () => {
     vi.resetModules();
     queryFn.mockReset();
     queryFn.mockResolvedValue({ data: { rows: [{ keys: ['https://a.de/x'], clicks: 3, impressions: 40, position: 7.5 }] } });
-    vi.doMock('googleapis', () => ({
-      google: {
-        auth: { JWT: class { constructor() {} } },
-        searchconsole: () => ({ searchanalytics: { query: queryFn } }),
-      },
-    }));
-    const credentials = join(tmpdir(), `gsc-cred-${Date.now()}.json`);
-    writeFileSync(credentials, JSON.stringify({ type: 'service_account', client_email: 'a@b.c', private_key: 'k' }));
-    process.env.GOOGLE_APPLICATION_CREDENTIALS = credentials;
+    mockGoogleApis(queryFn);
   });
 
   it('asks for the absolute window by page, with the filter and the full row limit', async () => {

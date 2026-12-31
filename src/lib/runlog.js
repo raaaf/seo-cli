@@ -42,7 +42,7 @@ export function budgetSummary(cwd) {
 }
 
 // Existing history lines; unreadable ones are dropped with a warning, a missing file is empty.
-function readRuns(path, warnings) {
+export function readRuns(path, warnings) {
   if (!existsSync(path)) return [];
   const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
   const runs = [];

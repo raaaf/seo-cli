@@ -59,3 +59,10 @@ export function parseOverlayKey(key) {
   const m = /^(product|category|recipe):(.+)$/.exec(String(key));
   return m ? { type: m[1], id: m[2] } : null;
 }
+
+/** Records a run that ended without a PR, so the page takes the normal cooldown. */
+export function recordFailure(slug, cwd, queries = []) {
+  const data = recordImprovement(loadImprovements(cwd), { slug, queries });
+  data.entries.at(-1).failed = true;
+  saveImprovements(data, cwd);
+}

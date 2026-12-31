@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { loadConfig } from '../lib/config.js';
+import { loadConfig, requireKeys } from '../lib/config.js';
 import { commitState } from '../lib/state.js';
 import { writeReport } from '../lib/runlog.js';
 import { INDEX_STATUS_FILE } from '../lib/index-status.js';
@@ -19,12 +19,7 @@ export async function watchCommand(opts = {}) {
   const cwd = process.cwd();
   const config = loadConfig(cwd);
 
-  for (const key of ['gsc_property', 'base_url']) {
-    if (!config[key]) {
-      console.error(chalk.red(`watch: ${key} missing in seo.config.yaml`));
-      process.exit(1);
-    }
-  }
+  requireKeys(config, 'watch', ['gsc_property', 'base_url']);
   if (opts.commit && !config.repo) {
     console.error(chalk.red('watch: repo missing in seo.config.yaml, cannot commit'));
     process.exit(1);

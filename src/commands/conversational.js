@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { loadConfig } from '../lib/config.js';
-import { queryPagePerformance } from '../lib/gsc.js';
+import { fetchPagePerformance } from '../steps/improve.js';
 import { groupConversational, BUCKETS } from '../lib/conversational.js';
 
 const DEFAULT_DAYS = 90;
@@ -11,18 +11,6 @@ const BUCKET_LABEL = {
   tracker_probe: 'Tracker probes (AI-visibility tools)',
   conversational: 'Conversational (real questions, unphrased as keywords)',
 };
-
-/** GSC rows for the project in the shape groupConversational expects. */
-async function fetchQueryRows(config, days) {
-  const rows = await queryPagePerformance(config.gsc_property, { days, pageFilter: config.base_url || null });
-  return rows.map(r => ({
-    query: r.keys[1],
-    page: r.keys[0],
-    position: r.position,
-    impressions: r.impressions,
-    clicks: r.clicks,
-  }));
-}
 
 function renderRow(row) {
   return `    i${String(row.impressions).padStart(4)}  p${row.position.toFixed(1).padStart(4)}  "${row.query}"  -> ${row.page}`;
@@ -47,7 +35,8 @@ export async function conversationalCommand(opts = {}) {
     process.exit(1);
   }
 
-  const rows = await fetchQueryRows(config, days);
+  // groupConversational and --json call the URL `page`.
+  const rows = (await fetchPagePerformance(config, { days })).map(({ url: page, query, ...rest }) => ({ query, page, ...rest }));
   const grouped = groupConversational(rows);
 
   if (opts.json) {

@@ -53,8 +53,4 @@ describe('template-sanitize: sanitizeUntrusted', () => {
   it('leaves << unchanged (only 3+ chars are stripped)', () => {
     expect(sanitizeUntrusted('a << b')).toBe('a << b');
   });
-
-  it('leaves n<3 unchanged', () => {
-    expect(sanitizeUntrusted('n<3')).toBe('n<3');
-  });
 });

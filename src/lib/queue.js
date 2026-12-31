@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { addDays } from './measure.js';
 import { defaultLocale, localeUrlPath } from './config.js';
 import { isWaiting, trimSlash, REASSESS_AFTER_DAYS } from './recrawl.js';
+import { isoWeekOf } from './date.js';
 
 // Pure rules of the action queue of `seo run`: rank, dedup, locks, brake, cap. The candidates come from
 // steps/queue.js (the pickers), the execution lives in commands/run.js. No I/O.
@@ -82,14 +83,6 @@ export function whyBlock({ type, source, why, score }) {
 const DRAW_TYPES = new Set(['rewrite', 'snippet_test', 'faq']);
 /** A draw keeps its arm for this many days, so a retry of the same page stays in one unit. */
 export const DRAW_DAYS = 70;
-
-/** ISO week (`YYYY-Www`) of a YYYY-MM-DD day, in UTC. */
-export function isoWeekOf(day) {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + 3);
-  const week = 1 + Math.floor((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / DAY_MS / 7);
-  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
-}
 
 /** One page in one week and type is held out with a chance of one in four, the same on every machine. */
 export const isHoldout = (slug, week, type) => createHash('sha256').update([slug, week, type].join('|')).digest()[0] % 4 === 0;

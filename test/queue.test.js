@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildQueue, nextInLine, trafficBrake, whyBlock, isoWeekOf, isHoldout, drawArm } from '../src/lib/queue.js';
+import { buildQueue, nextInLine, trafficBrake, whyBlock, isHoldout, drawArm } from '../src/lib/queue.js';
+import { isoWeekOf } from '../src/lib/date.js';
 
 const TODAY = '2026-11-16';
 const c = (type, slug, extra = {}) => ({ type, slug, source: 'gsc', why: 'w', score: 1, touches: [slug], ...extra });
@@ -187,10 +188,8 @@ describe('draw of the pooled comparison', () => {
     const slugs = Array.from({ length: 400 }, (_, i) => `page-${i}`);
     const first = slugs.filter(s => isHoldout(s, WEEK, 'rewrite'));
     expect(slugs.filter(s => isHoldout(s, WEEK, 'rewrite'))).toEqual(first);
-    // Pinned: a rate of one in three or one in five would still sit inside the bound.
+    // Pinned: a rate of one in three or one in five would still look plausible.
     expect(first).toHaveLength(96);
-    expect(first.length).toBeGreaterThanOrEqual(80);
-    expect(first.length).toBeLessThanOrEqual(120);
   });
 
   it('draws only Search Console rewrites, snippet tests and FAQ answers', () => {

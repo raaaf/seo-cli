@@ -6,7 +6,8 @@ import { homedir } from 'os';
 import { createServer } from 'http';
 import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
-import { subDays, format } from '../lib/date.js';
+import { format } from '../lib/date.js';
+import { addDays } from './measure.js';
 
 const TOKEN_PATH = join(homedir(), '.seo-cli-token.json');
 // Full webmasters scope: covers read (Search Analytics) AND write (sitemap submit).
@@ -163,8 +164,8 @@ async function fetchRows(gscProperty, requestBody) {
 async function gscQuery(gscProperty, dimensions, { days = 28, lag = 7, rowLimit = 200, pageFilter = null } = {}) {
   const cacheKey = JSON.stringify({ gscProperty, dimensions, days, lag, rowLimit, pageFilter });
   if (gscCache.has(cacheKey)) return gscCache.get(cacheKey);
-  const endDate = format(subDays(new Date(), lag));
-  const startDate = format(subDays(new Date(), lag + days));
+  const endDate = addDays(format(new Date()), -lag);
+  const startDate = addDays(format(new Date()), -(lag + days));
   const rows = await fetchRows(gscProperty, buildRequestBody({ startDate, endDate, dimensions, rowLimit, pageFilter }));
   gscCache.set(cacheKey, rows);
   return rows;

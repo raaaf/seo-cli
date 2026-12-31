@@ -1,19 +1,12 @@
 import chalk from 'chalk';
-import { loadConfig, defaultLocale } from '../lib/config.js';
+import { loadConfig, defaultLocale, requireKeys } from '../lib/config.js';
 import { fetchSitemapUrls, submitIndexNow } from '../lib/indexnow.js';
 
 export async function indexnowCommand() {
   const cwd = process.cwd();
   const config = loadConfig(cwd);
 
-  if (!config.base_url) {
-    console.error(chalk.red('indexnow: base_url missing in seo.config.yaml'));
-    process.exit(1);
-  }
-  if (!config.indexnow_key) {
-    console.error(chalk.red('indexnow: indexnow_key missing in seo.config.yaml'));
-    process.exit(1);
-  }
+  requireKeys(config, 'indexnow', ['base_url', 'indexnow_key']);
 
   const urls = await fetchSitemapUrls(config.base_url, fetch, defaultLocale(config));
   if (urls.length === 0) {

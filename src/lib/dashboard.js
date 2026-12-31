@@ -6,12 +6,12 @@ import { loadHistory } from './index-history.js';
 import { loadPageHistory, trendOf } from './page-history.js';
 import { loadAlerts } from './watch.js';
 import { loadChanges } from './changes.js';
+import { quantile } from './measure.js';
+import { queryPagePerformance } from './gsc.js';
 
 const NEAR_PAGE1_MIN_POSITION = 8;
 const NEAR_PAGE1_MAX_POSITION = 20;
 
-// Module-scope cache for rankingStats: keyed by resolved rankings directory path.
-const rankingStatsCache = new Map();
 
 // Minimal RFC-4180-ish CSV parser (handles quoted fields written by track.js).
 function parseCsv(text) {
@@ -69,8 +69,7 @@ function normalizeRow(r) {
 // Build snapshot metrics + earliest-to-latest movers from the stored rankings CSVs.
 function rankingStats(projectPath) {
   const dir = join(projectPath, 'seo/rankings');
-  if (rankingStatsCache.has(dir)) return rankingStatsCache.get(dir);
-  if (!existsSync(dir)) { rankingStatsCache.set(dir, null); return null; }
+  if (!existsSync(dir)) return null;
   const files = readdirSync(dir).filter(f => f.endsWith('.csv'));
   const rows = [];
   for (const f of files) {
@@ -78,7 +77,7 @@ function rankingStats(projectPath) {
       if (rec.date && Number.isFinite(parseFloat(rec.position))) rows.push(normalizeRow(rec));
     }
   }
-  if (!rows.length) { rankingStatsCache.set(dir, null); return null; }
+  if (!rows.length) return null;
 
   const dates = [...new Set(rows.map(r => r.date))].sort();
   const latest = dates[dates.length - 1];
@@ -114,7 +113,6 @@ function rankingStats(projectPath) {
   }
 
   const result = { ...snapshotMetrics(latestRows), snapshotDate: latest, earliestDate: earliest, dateCount: dates.length, movers, live: false };
-  rankingStatsCache.set(dir, result);
   return result;
 }
 
@@ -214,7 +212,6 @@ function buildSuggestions({ counts, backlog, rank, cutoff }) {
 // as its own — and get improvement suggestions pointing at their pages. Rows are
 // therefore filtered to the project's own base_url.
 async function liveSnapshot(gscProperty, baseUrl) {
-  const { queryPagePerformance } = await import('./gsc.js');
   const prefix = baseUrl ? baseUrl.replace(/\/+$/, '') + '/' : null;
   const rows = (await queryPagePerformance(gscProperty))
     .map(r => ({
@@ -269,16 +266,14 @@ export function drawSummary({ entries = [], draws = [] }) {
   const stats = (arm) => {
     const own = draws.filter(d => d.arm === arm);
     const dropped = (reason) => own.filter(d => d.readings?.d28?.raw === null && d.readings.d28.reason === reason).length;
-    const impressions = own.filter(d => d.baseline).map(d => d.baseline.impressions).sort((a, b) => a - b);
-    const mid = Math.floor(impressions.length / 2);
+    const impressions = own.filter(d => d.baseline).map(d => d.baseline.impressions);
     return {
       drawn: own.length,
       executed: arm === 'holdout' ? null : own.filter(d =>
         entries.some(e => e.slug === d.slug && e.predicted?.type === d.type && e.merged_at >= d.drawn_at)).length,
       measured: own.filter(d => d.readings?.d28 && d.readings.d28.raw !== null).length,
       dropped: { overlap: dropped('overlap'), volume: dropped('volume') },
-      median_baseline: !impressions.length ? null
-        : impressions.length % 2 ? impressions[mid] : (impressions[mid - 1] + impressions[mid]) / 2,
+      median_baseline: impressions.length ? quantile(impressions, 0.5) : null,
     };
   };
   return { treated: stats('treated'), holdout: stats('holdout') };

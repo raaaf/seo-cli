@@ -91,10 +91,8 @@ export function trafficChange(currentRows, previousRows) {
 }
 
 // Against the volume the alert opened with, so a week that fell under the volume floor can still resolve.
-// An alert without a reference (opened before it was stored) falls back to the plain comparison.
 function trafficRecovered(alert, traffic) {
-  if (alert.reference) return traffic.current >= alert.reference * RESOLVE_SHARE;
-  return traffic.status === 'ok' && traffic.drop < 1 - RESOLVE_SHARE;
+  return traffic.current >= alert.reference * RESOLVE_SHARE;
 }
 
 const seenIndexed = (e) => e.coverageState !== 'unknown' && isIndexed(e);

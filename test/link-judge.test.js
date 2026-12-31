@@ -49,13 +49,12 @@ describe('judgeLinkSources', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
-  it('treats an omitted candidate as score 0 without a warning, and tells the model to omit them', async () => {
+  it('treats an omitted candidate as score 0 without a warning', async () => {
     complete.mockResolvedValue(verdict(['a', 2]));
     const warnings = [];
     const picks = await judgeLinkSources({ target, candidates: [cand('a'), cand('b')] }, w => warnings.push(w));
     expect(picks.map(p => p.slug)).toEqual(['a']);
     expect(warnings).toEqual([]);
-    expect(complete.mock.calls[0][0].prompt).toMatch(/omit every candidate scoring 0/);
   });
 
   it('sizes max tokens by the number of candidates, capped at 8000', async () => {

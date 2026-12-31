@@ -10,7 +10,7 @@ import { whyBlock } from '../lib/queue.js';
 import { writeReport, writeRunLog, llmSummary, budgetSummary } from '../lib/runlog.js';
 import { isoWeek, format } from '../lib/date.js';
 import { loadAlerts, saveAlerts } from '../lib/watch.js';
-import { loadImprovements, saveImprovements, recordImprovement, slugsInCooldown, parseOverlayKey } from '../lib/improvements.js';
+import { loadImprovements, saveImprovements, recordImprovement, slugsInCooldown, parseOverlayKey, recordFailure } from '../lib/improvements.js';
 import { fetchPagePerformance, selectPage, improvePage, keywordFor, targetedPage } from '../steps/improve.js';
 import { validate } from '../steps/validate.js';
 import { reviewPage, settleReview } from '../steps/review.js';
@@ -327,12 +327,6 @@ function mergeProposalNote(slug, mergeFrom) {
 // `failed` entry, as overlays do), so the same page does not cost a rewrite every week. It does not count
 // as a refresh for the 300-day rule. A targeted rewrite (`--slug`) was asked for by name and does not.
 const holdsOnFailure = (page) => Boolean(page.season || page.assessed || page.stale || ['snippet', 'faq', 'near_page1', 'far'].includes(page.kind));
-
-function recordFailure(slug, cwd) {
-  const improvements = recordImprovement(loadImprovements(cwd), { slug, queries: [] });
-  improvements.entries.at(-1).failed = true;
-  saveImprovements(improvements, cwd);
-}
 
 // A page with fewer than three inbound links from the other default-locale pages gets some, as
 // `related_pages` entries of on-topic pages. Pages already in the PR (rewrite, counterpart, merge

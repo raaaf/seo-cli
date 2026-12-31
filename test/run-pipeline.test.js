@@ -72,7 +72,8 @@ const { loadChanges } = await import('../src/lib/changes.js');
 const { makeCatalog } = await import('./helpers/catalog.js');
 const { format } = await import('../src/lib/date.js');
 const { BudgetExceededError } = await import('../src/lib/budget.js');
-const { isHoldout, isoWeekOf } = await import('../src/lib/queue.js');
+const { isHoldout } = await import('../src/lib/queue.js');
+const { isoWeekOf } = await import('../src/lib/date.js');
 
 const REQUIRED = ['ANTHROPIC_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'SERPAPI_KEY', 'GITHUB_TOKEN'];
 let dir, cwd, saved, logs, reportPath;
@@ -144,7 +145,19 @@ afterEach(() => {
 describe('run-pipeline', () => {
   describe('seasons in the report', () => {
     const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
-    afterEach(() => { delete CONFIG.seasons; CONFIG.weekly_cap = 2; });
+
+    // A season 20 days out plus an assessed page Google skips.
+    const seedSeasonAndSkippedPage = () => {
+      CONFIG.seasons = [{ name: 'Muttertag', peak: inDays(20).slice(5), pages: ['muttertag'] }];
+      CONFIG.base_url = 'https://demo.example';
+      mkdirSync(join(dir, 'resources/landing/de'), { recursive: true });
+      for (const slug of ['muttertag', 'teamevent']) writeFileSync(join(dir, `resources/landing/de/${slug}.md`), `---\nslug: ${slug}\n---\nbody`);
+      seedState('alerts.json', { open: [{
+        id: 'deindexed:https://demo.example/teamevent', kind: 'deindexed',
+        diagnosis: { cause: 'clean', urls: [{ url: 'https://demo.example/teamevent' }] },
+        assessment: { assessed_at: '2026-11-01', likely_causes: ['x'], actions: [{ action: 'y' }] },
+      }] });
+    };
 
     it('lists an active season with its seeded keywords and the refreshed slug', async () => {
       CONFIG.seasons = [{ name: 'Muttertag', peak: inDays(20).slice(5), pages: ['muttertag'] }];
@@ -226,15 +239,7 @@ describe('run-pipeline', () => {
     });
 
     it('rewrites a page Google skips next to the seasonal page, in its own PR', async () => {
-      CONFIG.seasons = [{ name: 'Muttertag', peak: inDays(20).slice(5), pages: ['muttertag'] }];
-      CONFIG.base_url = 'https://demo.example';
-      mkdirSync(join(dir, 'resources/landing/de'), { recursive: true });
-      for (const slug of ['muttertag', 'teamevent']) writeFileSync(join(dir, `resources/landing/de/${slug}.md`), `---\nslug: ${slug}\n---\nbody`);
-      seedState('alerts.json', { open: [{
-        id: 'deindexed:https://demo.example/teamevent', kind: 'deindexed',
-        diagnosis: { cause: 'clean', urls: [{ url: 'https://demo.example/teamevent' }] },
-        assessment: { assessed_at: '2026-11-01', likely_causes: ['x'], actions: [{ action: 'y' }] },
-      }] });
+      seedSeasonAndSkippedPage();
       discover.mockResolvedValue(keywordsData());
       createPRs.mockResolvedValue(opened('https://github.com/o/demo/pull/1'));
       prepareImprove
@@ -242,11 +247,7 @@ describe('run-pipeline', () => {
         .mockResolvedValueOnce({ slug: 'teamevent', assessed: 'deindexed:https://demo.example/teamevent', files: [{ path: 'resources/landing/de/teamevent.md', content: 'y' }] });
       publishImprove.mockResolvedValueOnce('https://github.com/o/demo/pull/5').mockResolvedValueOnce('https://github.com/o/demo/pull/6');
 
-      try {
-        await run();
-      } finally {
-        delete CONFIG.base_url;
-      }
+      await run();
 
       expect(prepareImprove).toHaveBeenCalledTimes(2);
       expect(prepareImprove.mock.calls[1][0]).toMatchObject({ pick: { kind: 'assessed', slug: 'teamevent' }, skip: ['muttertag'] });
@@ -279,11 +280,7 @@ describe('run-pipeline', () => {
         .mockResolvedValueOnce({ slug: 'muttertag', season: 'Muttertag', files: [{ path: 'resources/landing/de/muttertag.md', content: 'x' }] });
       publishImprove.mockResolvedValueOnce('https://github.com/o/demo/pull/7').mockResolvedValueOnce('https://github.com/o/demo/pull/5');
 
-      try {
-        await run();
-      } finally {
-        delete CONFIG.base_url;
-      }
+      await run();
 
       expect(prepareImprove).toHaveBeenCalledTimes(2);
       expect(prepareImprove.mock.calls[0][0]).toMatchObject({ slug: 'firmenfeier', mergeFrom: ['teamevent'], mergeAlert: id, skipOverlays: true });
@@ -311,11 +308,7 @@ describe('run-pipeline', () => {
       preparePrune.mockReturnValue({ slug: 'teamevent', into: 'firmenfeier', pruneAlert: id, files: [{ path: 'resources/landing/de/teamevent.md', delete: true }] });
       publishImprove.mockResolvedValueOnce('https://github.com/o/demo/pull/9');
 
-      try {
-        await run();
-      } finally {
-        delete CONFIG.base_url;
-      }
+      await run();
 
       expect(preparePrune).toHaveBeenCalledWith({ slug: 'teamevent', into: 'firmenfeier', alert_id: id }, expect.objectContaining({ cwd: expect.any(String) }));
       expect(report().prs).toEqual(expect.arrayContaining([
@@ -324,27 +317,14 @@ describe('run-pipeline', () => {
     });
 
     it('takes no extra slot with assessed_rewrites: false', async () => {
-      CONFIG.seasons = [{ name: 'Muttertag', peak: inDays(20).slice(5), pages: ['muttertag'] }];
-      CONFIG.base_url = 'https://demo.example';
       CONFIG.assessed_rewrites = false;
-      mkdirSync(join(dir, 'resources/landing/de'), { recursive: true });
-      for (const slug of ['muttertag', 'teamevent']) writeFileSync(join(dir, `resources/landing/de/${slug}.md`), `---\nslug: ${slug}\n---\nbody`);
-      seedState('alerts.json', { open: [{
-        id: 'deindexed:https://demo.example/teamevent', kind: 'deindexed',
-        diagnosis: { cause: 'clean', urls: [{ url: 'https://demo.example/teamevent' }] },
-        assessment: { assessed_at: '2026-11-01', likely_causes: ['x'], actions: [{ action: 'y' }] },
-      }] });
+      seedSeasonAndSkippedPage();
       discover.mockResolvedValue(keywordsData());
       createPRs.mockResolvedValue(opened('https://github.com/o/demo/pull/1'));
       prepareImprove.mockResolvedValue({ slug: 'muttertag', season: 'Muttertag', files: [] });
       publishImprove.mockResolvedValue('https://github.com/o/demo/pull/5');
 
-      try {
-        await run();
-      } finally {
-        delete CONFIG.base_url;
-        delete CONFIG.assessed_rewrites;
-      }
+      await run();
 
       expect(prepareImprove).toHaveBeenCalledTimes(1);
     });
@@ -557,27 +537,23 @@ describe('run-pipeline', () => {
 
   it('never runs more than the concurrency cap (2) of generations at once', async () => {
     CONFIG.weekly_cap = 4;
-    try {
-      discover.mockResolvedValue(manyKeywords(4));
-      createPRs.mockResolvedValue(opened('https://github.com/o/demo/pull/3'));
-      let active = 0;
-      let maxActive = 0;
-      generatePage.mockReset();
-      generatePage.mockImplementation(async () => {
-        active++;
-        maxActive = Math.max(maxActive, active);
-        await new Promise(r => setTimeout(r, 5));
-        active--;
-        return '---\nslug: x\n---\nbody';
-      });
+    discover.mockResolvedValue(manyKeywords(4));
+    createPRs.mockResolvedValue(opened('https://github.com/o/demo/pull/3'));
+    let active = 0;
+    let maxActive = 0;
+    generatePage.mockReset();
+    generatePage.mockImplementation(async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(r => setTimeout(r, 5));
+      active--;
+      return '---\nslug: x\n---\nbody';
+    });
 
-      await run();
+    await run();
 
-      expect(maxActive).toBeLessThanOrEqual(2);
-      expect(createPRs.mock.calls[0][0].generatedPages).toHaveLength(4);
-    } finally {
-      CONFIG.weekly_cap = 2;
-    }
+    expect(maxActive).toBeLessThanOrEqual(2);
+    expect(createPRs.mock.calls[0][0].generatedPages).toHaveLength(4);
   });
 
   it('generates a reciprocal counterpart page and links alternates on both pages', async () => {
@@ -758,15 +734,20 @@ describe('change ledger kinds and predictions', () => {
     expect(loadKeywords(dir).keywords[0].index_base).toEqual({ date: format(new Date()), indexed: false });
   });
 
-  it('stores the snapshot state of an existing page on its improvements entry when the PR opens', async () => {
+  // One existing page from Search Console whose rewrite opens URL_A.
+  const stubExistingPagePR = () => {
     seedGscPage();
     discover.mockResolvedValue({ version: 1, keywords: [] });
-    seedState('index-status.json', { version: 1, entries: [{ url: 'https://demo.example/preise', verdict: 'FAIL', coverageState: 'Crawled - currently not indexed' }] });
     prepareImprove.mockResolvedValue({ slug: 'preise', files: [], record: {}, prTitle: 't', prBody: 'b' });
     publishImprove.mockImplementation(async () => {
       seedState('improvements.json', { version: 1, entries: [{ slug: 'preise', date: format(new Date()), pr_url: URL_A }] }); // what publishImprove records
       return URL_A;
     });
+  };
+
+  it('stores the snapshot state of an existing page on its improvements entry when the PR opens', async () => {
+    stubExistingPagePR();
+    seedState('index-status.json', { version: 1, entries: [{ url: 'https://demo.example/preise', verdict: 'FAIL', coverageState: 'Crawled - currently not indexed' }] });
 
     await run();
 
@@ -774,13 +755,7 @@ describe('change ledger kinds and predictions', () => {
   });
 
   it('stores no index base for a page the snapshot does not know', async () => {
-    seedGscPage();
-    discover.mockResolvedValue({ version: 1, keywords: [] });
-    prepareImprove.mockResolvedValue({ slug: 'preise', files: [], record: {}, prTitle: 't', prBody: 'b' });
-    publishImprove.mockImplementation(async () => {
-      seedState('improvements.json', { version: 1, entries: [{ slug: 'preise', date: format(new Date()), pr_url: URL_A }] });
-      return URL_A;
-    });
+    stubExistingPagePR();
 
     await run();
 
@@ -788,14 +763,8 @@ describe('change ledger kinds and predictions', () => {
   });
 
   it('stores no index base while the snapshot only has an unknown state for the page', async () => {
-    seedGscPage();
-    discover.mockResolvedValue({ version: 1, keywords: [] });
+    stubExistingPagePR();
     seedState('index-status.json', { version: 1, entries: [{ url: 'https://demo.example/preise', verdict: 'FAIL', coverageState: 'unknown' }] });
-    prepareImprove.mockResolvedValue({ slug: 'preise', files: [], record: {}, prTitle: 't', prBody: 'b' });
-    publishImprove.mockImplementation(async () => {
-      seedState('improvements.json', { version: 1, entries: [{ slug: 'preise', date: format(new Date()), pr_url: URL_A }] });
-      return URL_A;
-    });
 
     await run();
 
@@ -815,7 +784,6 @@ describe('behaviour matrix of the improve slots', () => {
       assessment: { assessed_at: '2026-11-01', likely_causes: ['x'], actions: [{ action: 'y' }], ...extra },
     }] });
   };
-  afterEach(() => { delete CONFIG.base_url; });
 
   it('rewrites an assessed page also in a week that generates pages', async () => {
     seedAssessed();
